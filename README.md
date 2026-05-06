@@ -1,7 +1,6 @@
 # Bubble Automation
 
 FastAPI webhook service that receives Android notification payloads from Automate and forwards them to a Telegram bot.
-It can also receive Bubble screenshots, run backend OCR, and forward extracted text to Telegram.
 AutoX.js can post extracted Bubble message nodes for OpenRouter translation before Telegram delivery.
 
 ## Environment Variables
@@ -99,52 +98,6 @@ Use an `HTTP request` block after `Notification posted`.
 ```
 
 Adjust the variable names to the output variables configured in Automate's `Notification posted` block.
-
-## Screenshot OCR Upload
-
-The OCR endpoint accepts a screenshot upload and processes it in memory.
-
-```text
-POST /bubble-screenshot
-```
-
-Required header:
-
-```text
-X-Webhook-Secret: YOUR_WEBHOOK_SECRET
-```
-
-Multipart fields:
-
-- `screenshot`: PNG, JPEG, or WebP image file
-- `package`: optional app package
-- `title`: optional notification title
-- `when`: optional timestamp
-
-Manual test with a local screenshot:
-
-```bash
-curl -X POST https://YOUR-RENDER-SERVICE.onrender.com/bubble-screenshot \
-  -H "X-Webhook-Secret: YOUR_WEBHOOK_SECRET" \
-  -F "package=com.bubble.test" \
-  -F "title=Bubble" \
-  -F "when=2026-05-06T01:23:45Z" \
-  -F "screenshot=@/path/to/screenshot.png;type=image/png"
-```
-
-Successful response:
-
-```json
-{"ok":true,"text_found":true}
-```
-
-If OCR finds no text, the backend still sends a Telegram notice and returns:
-
-```json
-{"ok":true,"text_found":false}
-```
-
-For Automate, use a screenshot/capture block or a share-file flow that uploads the image file as multipart form data to `/bubble-screenshot`. Keep the HTTP timeout at `90-120s` because OCR plus Render Free cold start can be slow.
 
 ## AutoX.js Node Capture
 
