@@ -2,6 +2,7 @@
 
 FastAPI webhook service that receives Android notification payloads from Automate and forwards them to a Telegram bot.
 It can also receive Bubble screenshots, run backend OCR, and forward extracted text to Telegram.
+AutoX.js can post extracted Bubble message nodes for OpenRouter translation before Telegram delivery.
 
 ## Environment Variables
 
@@ -9,6 +10,9 @@ It can also receive Bubble screenshots, run backend OCR, and forward extracted t
 export TELEGRAM_BOT_TOKEN="123456:ABC..."
 export TELEGRAM_CHAT_ID="123456789"
 export WEBHOOK_SECRET="choose-a-long-random-secret"
+export OPENROUTER_API_KEY="sk-or-..."
+export OPENROUTER_MODEL="deepseek/deepseek-chat"
+export TRANSLATION_TARGET_LANGUAGE="Traditional Chinese"
 ```
 
 `WEBHOOK_SECRET` must match the `X-Webhook-Secret` header sent by Automate.
@@ -49,9 +53,12 @@ This repo includes `render.yaml` for a single Free Render web service.
 1. Push this repo to GitHub, GitLab, or Bitbucket.
 2. In Render, create a new Blueprint from the repo.
 3. Set these environment variables in Render:
-   - `TELEGRAM_BOT_TOKEN`
-   - `TELEGRAM_CHAT_ID`
-   - `WEBHOOK_SECRET`
+  - `TELEGRAM_BOT_TOKEN`
+  - `TELEGRAM_CHAT_ID`
+  - `WEBHOOK_SECRET`
+   - `OPENROUTER_API_KEY`
+   - `OPENROUTER_MODEL`
+   - `TRANSLATION_TARGET_LANGUAGE`
 4. Deploy the service.
 5. Test:
 
@@ -138,3 +145,50 @@ If OCR finds no text, the backend still sends a Telegram notice and returns:
 ```
 
 For Automate, use a screenshot/capture block or a share-file flow that uploads the image file as multipart form data to `/bubble-screenshot`. Keep the HTTP timeout at `90-120s` because OCR plus Render Free cold start can be slow.
+
+## AutoX.js Node Capture
+
+Bubble exposes chat text through accessibility nodes on the tested Android device. Use `scripts/autoX/bubble_capture.js` to extract message nodes and post them to Render for OpenRouter translation.
+
+Configure the top of `scripts/autoX/bubble_capture.js`:
+
+```js
+const CONFIG = {
+  backendUrl: "https://YOUR-RENDER-SERVICE.onrender.com/bubble-message",
+  webhookSecret: "YOUR_WEBHOOK_SECRET",
+  bubblePackage: "YOUR_BUBBLE_PACKAGE",
+  artist: "haewon",
+  room: "해오니",
+  speakerNames: ["해오니"],
+  pollMs: 30000,
+  launchBubble: false,
+  debug: true
+};
+```
+
+Run `scripts/autoX/test.js` first from VS Code while Bubble is open to the target chatroom. If the console shows message nodes in the pattern `speaker -> message -> time`, run `scripts/autoX/bubble_capture.js`.
+
+Manual backend test:
+
+```bash
+curl -X POST https://YOUR-RENDER-SERVICE.onrender.com/bubble-message \
+  -H "Content-Type: application/json" \
+  -H "X-Webhook-Secret: YOUR_WEBHOOK_SECRET" \
+  -d '{"source":"autox","artist":"haewon","room":"해오니","message_id":"manual-test","text":"오늘","captured_at":1778000000}'
+```
+
+Expected response:
+
+```json
+{"ok":true,"translated":true}
+```
+
+Telegram should receive both:
+
+```text
+Original:
+오늘
+
+Translation:
+今天
+```

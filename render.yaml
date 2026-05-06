@@ -15,3 +15,9 @@ services:
         sync: false
       - key: WEBHOOK_SECRET
         generateValue: true
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OPENROUTER_MODEL
+        value: qwen/qwen3.5-flash-02-23
+      - key: TRANSLATION_TARGET_LANGUAGE
+        value: Traditional Chinese

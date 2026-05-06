@@ -228,6 +228,170 @@ def test_bubble_screenshot_returns_502_for_telegram_error(monkeypatch):
     assert response.status_code == 502
 
 
+def test_format_translated_telegram_message_contains_original_and_translation():
+    message = main.format_translated_telegram_message(
+        artist="haewon",
+        room="해오니",
+        original_text="오늘",
+        translated_text="今天",
+    )
+
+    assert message.startswith("[해오니]")
+    assert "Original:\n오늘" in message
+    assert "Translation:\n今天" in message
+
+
+def test_bubble_message_rejects_missing_secret(monkeypatch):
+    set_required_env(monkeypatch)
+    client = TestClient(main.app)
+
+    response = client.post("/bubble-message", json={"text": "오늘"})
+
+    assert response.status_code == 401
+
+
+def test_bubble_message_rejects_wrong_secret(monkeypatch):
+    set_required_env(monkeypatch)
+    client = TestClient(main.app)
+
+    response = client.post(
+        "/bubble-message",
+        headers={"X-Webhook-Secret": "wrong"},
+        json={"text": "오늘"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_bubble_message_rejects_empty_text(monkeypatch):
+    set_required_env(monkeypatch)
+    client = TestClient(main.app)
+
+    response = client.post(
+        "/bubble-message",
+        headers={"X-Webhook-Secret": "test-secret"},
+        json={"text": "   "},
+    )
+
+    assert response.status_code == 400
+
+
+def test_bubble_message_translates_and_sends_telegram(monkeypatch):
+    set_required_env(monkeypatch)
+    calls = []
+
+    async def fake_translate_text(text, settings):
+        calls.append(("translate", text, settings.openrouter_model))
+        return "今天"
+
+    async def fake_send_telegram_message(message, settings):
+        calls.append(("telegram", message, settings.telegram_chat_id))
+
+    monkeypatch.setattr(main, "translate_text", fake_translate_text)
+    monkeypatch.setattr(main, "send_telegram_message", fake_send_telegram_message)
+    client = TestClient(main.app)
+
+    response = client.post(
+        "/bubble-message",
+        headers={"X-Webhook-Secret": "test-secret"},
+        json={
+            "source": "autox",
+            "artist": "haewon",
+            "room": "해오니",
+            "message_id": "abc123",
+            "text": "오늘",
+            "captured_at": 1778000000,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "translated": True}
+    assert calls[0] == ("translate", "오늘", main.DEFAULT_OPENROUTER_MODEL)
+    assert calls[1][0] == "telegram"
+    assert "[해오니]" in calls[1][1]
+    assert "Original:\n오늘" in calls[1][1]
+    assert "Translation:\n今天" in calls[1][1]
+
+
+def test_translate_text_calls_openrouter(monkeypatch):
+    recorded = {}
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"choices": [{"message": {"content": "今天"}}]}
+
+    class FakeAsyncClient:
+        def __init__(self, timeout):
+            recorded["timeout"] = timeout
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return None
+
+        async def post(self, url, json, headers):
+            recorded["url"] = url
+            recorded["json"] = json
+            recorded["headers"] = headers
+            return FakeResponse()
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
+    settings = main.Settings(
+        telegram_bot_token="123:ABC",
+        telegram_chat_id="456",
+        webhook_secret="test-secret",
+        openrouter_api_key="or-key",
+        openrouter_model="deepseek/deepseek-chat",
+        translation_target_language="Traditional Chinese",
+    )
+
+    translation = asyncio.run(main.translate_text("오늘", settings))
+
+    assert translation == "今天"
+    assert recorded["url"] == "https://openrouter.ai/api/v1/chat/completions"
+    assert recorded["headers"]["Authorization"] == "Bearer or-key"
+    assert recorded["json"]["model"] == "deepseek/deepseek-chat"
+    assert recorded["json"]["messages"][1] == {"role": "user", "content": "오늘"}
+    assert "Traditional Chinese" in recorded["json"]["messages"][0]["content"]
+
+
+def test_translate_text_raises_for_openrouter_error(monkeypatch):
+    class FakeResponse:
+        status_code = 500
+
+        def json(self):
+            return {}
+
+    class FakeAsyncClient:
+        def __init__(self, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return None
+
+        async def post(self, url, json, headers):
+            return FakeResponse()
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
+    settings = main.Settings(
+        telegram_bot_token="123:ABC",
+        telegram_chat_id="456",
+        webhook_secret="test-secret",
+        openrouter_api_key="or-key",
+    )
+
+    with pytest.raises(main.HTTPException) as error:
+        asyncio.run(main.translate_text("오늘", settings))
+
+    assert error.value.status_code == 502
+
+
 def test_send_telegram_message_uses_bot_token_and_chat_id(monkeypatch):
     recorded = {}
 
