@@ -1,5 +1,7 @@
 # Bubble Translation Bot — Design Spec
 
+> Status: Superseded. The current working architecture is AutoX.js accessibility capture on Android plus a Render FastAPI backend. See [docs/current-architecture.md](../../current-architecture.md). This file is kept as historical context for the earlier private API polling idea.
+
 ## Overview
 
 A personal automation bot that polls the JYP Bubble app API for new NMIXX messages, translates them from Korean to English using the Claude API, and delivers translations via a Telegram bot.

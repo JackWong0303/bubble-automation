@@ -1,5 +1,7 @@
 # Bubble Translation Bot Implementation Plan
 
+> Status: Superseded. The current working architecture is AutoX.js accessibility capture on Android plus a Render FastAPI backend. See [docs/current-architecture.md](../../current-architecture.md). This file is kept as historical context for the earlier private API polling plan.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build a Python bot that polls the JYP Bubble API for NMIXX messages, translates them from Korean to English via the Claude API, and delivers translations to a personal Telegram bot.
