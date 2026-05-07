@@ -1,9 +1,10 @@
 auto.waitFor();
 console.show();
+stopOtherEngines();
 
-const CONFIG = {
+var CONFIG = {
   backendUrl: "https://bubble-automation.onrender.com/bubble-message",
-  webhookSecret: "8R1X1ayhInmp0efoYTWwnjCA3pdyCiLYloLA5B0lGQs",
+  webhookSecret: "__WEBHOOK_SECRET__",
   bubblePackage: "com.dearu.bubble.jyp",
   artist: "sullyoon",
   room: "설유니",
@@ -13,9 +14,13 @@ const CONFIG = {
   debug: true
 };
 
-const store = storages.create("bubble_translation_capture");
+var store = storages.create("bubble_translation_capture");
 
 function main() {
+  if (!CONFIG.webhookSecret || CONFIG.webhookSecret.charAt(0) === "_") {
+    throw new Error("Missing WEBHOOK_SECRET. Run: node scripts/autoX/build_bundle.mjs");
+  }
+
   logInfo("Bubble capture started");
 
   while (true) {
@@ -25,10 +30,10 @@ function main() {
         sleep(5000);
       }
 
-      const messages = collectMessagesFromScreen();
+      var messages = collectMessagesFromScreen();
       logInfo("candidate messages=" + messages.length);
 
-      for (let i = 0; i < messages.length; i++) {
+      for (var i = 0; i < messages.length; i++) {
         postIfNew(messages[i]);
       }
     } catch (error) {
@@ -39,19 +44,35 @@ function main() {
   }
 }
 
-function collectMessagesFromScreen() {
-  const texts = collectVisibleTexts();
-  const messages = [];
+function stopOtherEngines() {
+  var currentEngine = engines.myEngine();
+  var currentEngineId = String(currentEngine.id);
+  var allEngines = engines.all();
 
-  for (let i = 0; i < texts.length; i++) {
+  for (var i = 0; i < allEngines.length; i++) {
+    var engine = allEngines[i];
+    var engineId = String(engine.id);
+    if (engineId !== currentEngineId) {
+      console.log("stopping old AutoX engine: " + engine.id);
+      engine.forceStop();
+    }
+  }
+}
+
+function collectMessagesFromScreen() {
+  var texts = collectVisibleTexts();
+  var messages = [];
+
+  for (var i = 0; i < texts.length; i++) {
     if (!isSpeakerName(texts[i])) continue;
 
-    const messageText = texts[i + 1];
-    const timeText = texts[i + 2];
+    var segmentEnd = findSegmentEnd(texts, i + 1);
+    var segment = texts.slice(i + 1, segmentEnd);
+    var messageText = chooseMessageFromSegment(segment);
 
-    if (!isMessageCandidate(messageText)) continue;
-    if (timeText && !isTimeText(timeText) && CONFIG.debug) {
-      console.log("speaker followed by non-time third node: " + timeText);
+    if (!messageText) {
+      if (CONFIG.debug) console.log("no message found after speaker at index " + i + ": " + texts[i]);
+      continue;
     }
 
     messages.push({
@@ -67,18 +88,67 @@ function collectMessagesFromScreen() {
   return messages;
 }
 
-function collectVisibleTexts() {
-  const nodes = textMatches(/.+/).find();
-  const texts = [];
+function findSegmentEnd(texts, startIndex) {
+  for (var i = startIndex; i < texts.length; i++) {
+    if (isTimeText(texts[i])) return i;
+    if (isSpeakerName(texts[i])) return i;
+  }
 
-  for (let i = 0; i < nodes.length; i++) {
-    const value = normalizeText(nodes[i].text());
-    if (value) texts.push(value);
+  return texts.length;
+}
+
+function chooseMessageFromSegment(segment) {
+  var candidates = [];
+  var seenReplyMarker = false;
+
+  for (var i = 0; i < segment.length; i++) {
+    var text = segment[i];
+
+    if (isReplyMarker(text)) {
+      seenReplyMarker = true;
+      continue;
+    }
+
+    if (!isMessageCandidate(text)) continue;
+    candidates.push(text);
+  }
+
+  if (CONFIG.debug) {
+    console.log("segment=" + JSON.stringify(segment));
+    console.log("message candidates=" + JSON.stringify(candidates));
+  }
+
+  if (candidates.length === 0) return "";
+  if (seenReplyMarker) return formatReplyMessage(candidates);
+  return candidates[0];
+}
+
+function formatReplyMessage(candidates) {
+  var artistMessage = candidates[candidates.length - 1];
+  var repliedToMessages = candidates.slice(0, candidates.length - 1);
+
+  if (repliedToMessages.length === 0) return artistMessage;
+
+  return "Replying to:\n" + repliedToMessages.join("\n") + "\n\nArtist:\n" + artistMessage;
+}
+
+function collectVisibleTexts() {
+  var texts = [];
+  var textNodes = textMatches(/.+/).find();
+
+  for (var i = 0; i < textNodes.length; i++) {
+    addUniqueText(texts, normalizeText(textNodes[i].text()));
+  }
+
+  var descNodes = descMatches(/.+/).find();
+
+  for (var i = 0; i < descNodes.length; i++) {
+    addUniqueText(texts, normalizeText(descNodes[i].desc()));
   }
 
   if (CONFIG.debug) {
     console.log("visible text nodes=" + texts.length);
-    for (let i = 0; i < Math.min(texts.length, 80); i++) {
+    for (var i = 0; i < Math.min(texts.length, 80); i++) {
       console.log(i + ": " + texts[i]);
     }
   }
@@ -86,14 +156,19 @@ function collectVisibleTexts() {
   return texts;
 }
 
+function addUniqueText(texts, value) {
+  if (!value) return;
+  texts.push(value);
+}
+
 function postIfNew(message) {
-  const messageId = sha256([message.artist, message.room, message.speaker, message.text].join("|"));
+  var messageId = sha256([message.artist, message.room, message.speaker, message.text].join("|"));
   if (store.get(messageId)) {
     if (CONFIG.debug) console.log("skip duplicate: " + message.text);
     return;
   }
 
-  const payload = {
+  var payload = {
     source: message.source,
     artist: message.artist,
     room: message.room,
@@ -103,14 +178,14 @@ function postIfNew(message) {
     captured_at: message.captured_at
   };
 
-  const response = http.postJson(CONFIG.backendUrl, payload, {
+  var response = http.postJson(CONFIG.backendUrl, payload, {
     headers: {
       "X-Webhook-Secret": CONFIG.webhookSecret
     }
   });
 
-  const statusCode = response.statusCode;
-  const body = response.body ? response.body.string() : "";
+  var statusCode = response.statusCode;
+  var body = response.body ? response.body.string() : "";
   console.log("POST " + statusCode + " " + body);
 
   if (statusCode >= 200 && statusCode < 300) {
@@ -121,18 +196,30 @@ function postIfNew(message) {
 }
 
 function isSpeakerName(text) {
-  for (let i = 0; i < CONFIG.speakerNames.length; i++) {
-    if (text === normalizeText(CONFIG.speakerNames[i])) return true;
+  var normalized = normalizeText(text);
+
+  for (var i = 0; i < CONFIG.speakerNames.length; i++) {
+    var speakerName = normalizeText(CONFIG.speakerNames[i]);
+    if (normalized === speakerName) return true;
+    if (normalized.indexOf(speakerName) === 0 && normalized.length <= speakerName.length + 8) return true;
   }
+
   return false;
 }
 
 function isMessageCandidate(text) {
   if (!text) return false;
+  if (isSpeakerName(text)) return false;
+  if (isReplyMarker(text)) return false;
   if (isTimeText(text)) return false;
   if (isDateText(text)) return false;
   if (isUiChrome(text)) return false;
-  return hasKorean(text);
+  if (isLikelyEnglishTranslation(text)) return false;
+  return true;
+}
+
+function isReplyMarker(text) {
+  return text === "ARTIST的回复" || text === "ARTIST的回覆" || text === "ARTIST reply";
 }
 
 function isTimeText(text) {
@@ -144,7 +231,16 @@ function isDateText(text) {
 }
 
 function isUiChrome(text) {
-  return text === "+" || /^\d+$/.test(text) || text === CONFIG.room;
+  return text === "+" || /^\d+$/.test(text) || text === CONFIG.room || text.indexOf("查看全部") !== -1;
+}
+
+function isLikelyEnglishTranslation(text) {
+  if (hasKorean(text)) return false;
+
+  var lettersOnly = text.replace(/[^A-Za-z]/g, "");
+  if (!lettersOnly) return false;
+
+  return lettersOnly.length >= Math.max(3, Math.floor(text.length * 0.4));
 }
 
 function hasKorean(text) {
@@ -157,15 +253,15 @@ function normalizeText(text) {
 }
 
 function sha256(input) {
-  const digest = java.security.MessageDigest.getInstance("SHA-256");
-  const bytes = new java.lang.String(input).getBytes("UTF-8");
-  const hash = digest.digest(bytes);
-  let output = "";
+  var digest = java.security.MessageDigest.getInstance("SHA-256");
+  var bytes = new java.lang.String(input).getBytes("UTF-8");
+  var hash = digest.digest(bytes);
+  var output = "";
 
-  for (let i = 0; i < hash.length; i++) {
-    let value = hash[i];
+  for (var i = 0; i < hash.length; i++) {
+    var value = hash[i];
     if (value < 0) value += 256;
-    let hex = value.toString(16);
+    var hex = value.toString(16);
     if (hex.length === 1) hex = "0" + hex;
     output += hex;
   }

@@ -1,5 +1,7 @@
 .DS_Store
+.env
 __pycache__/
 *.pyc
 .pytest_cache/
 data/*.jsonl
+scripts/autoX/bubble_capture.local.js
