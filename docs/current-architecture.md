@@ -16,6 +16,8 @@ We also considered a backend OCR route with `/bubble-screenshot` and EasyOCR. Th
 
 The current capture method is AutoX.js/OpenAutojs running on an Android device. A test script showed Bubble exposes visible Korean chat text through accessibility nodes. The production script parses visible text into `speaker -> message -> time` segments, handles `ARTIST的回复` reply blocks, filters UI chrome and likely existing translations, dedupes locally, and posts messages to the Render backend.
 
+We later found that client-side dedupe was not enough. AutoX generated and stored `message_id` values locally, but the backend accepted duplicate `/bubble-message` posts without checking that ID. Server-side SQLite dedupe was added so repeated message IDs are skipped before OpenRouter translation and Telegram delivery.
+
 ## Current Data Flow
 
 ```text
@@ -72,6 +74,10 @@ Deduplication:
 
 - AutoX sends a `message_id`.
 - Backend stores message processing/sent state in SQLite via `DEDUP_DB_PATH`.
+- Duplicate `sent` IDs return `{"ok": true, "translated": false, "duplicate": true}`.
+- Concurrent `processing` IDs return HTTP `409`.
+- Failed translation or Telegram sends release the claim so a later retry can process the message.
+- `DEDUP_PROCESSING_TTL_SECONDS` controls when stale in-progress claims can be retried.
 - On Render Free, this is runtime dedupe only because the filesystem is ephemeral.
 
 ### Render Deployment
@@ -116,9 +122,11 @@ Capture behavior:
 - Reads visible `text` and `desc` accessibility nodes.
 - Parses repeated `speaker -> message -> time` sequences.
 - Treats `ARTIST的回复` / `ARTIST的回覆` as reply markers.
+- Combines reply blocks into one message with `Replying to:` and `Artist:` sections so the quoted message and artist reply arrive together in Telegram.
 - Filters date/time labels, plus buttons, numeric badges, `查看全部`, room labels, and likely English translations.
 - Calls `stopOtherEngines()` on startup so old AutoX runs are stopped.
 - Stores local sent-message hashes in AutoX storage key `bubble_translation_capture`.
+- Uses ES5-compatible `var` declarations because the tested AutoX runtime handled loop-local `const` / `let` unreliably.
 
 ## Retired Or Deferred Approaches
 
@@ -168,7 +176,9 @@ Reason: cloud Android stacks such as redroid, Waydroid, Anbox, or hosted emulato
 
 - AutoX can only capture what is visible on screen. New messages hidden behind room lists, collapsed views, images, or scroll position changes may need additional navigation logic.
 - Reply parsing is heuristic. It may need more samples to avoid mixing quoted fan text with the artist reply.
+- AutoX runtime compatibility is part of the parser contract. Keep `scripts/autoX/bubble_capture.js` ES5-compatible unless the target runtime is changed and retested.
 - Render Free cold starts can delay the first translation.
 - SQLite dedupe on Render Free is not durable across restarts.
+- If duplicates recur, compare the posted `message_id` values first. Different IDs mean AutoX extracted different text or metadata; identical IDs mean the backend dedupe state was missing, reset, or not deployed.
 - The generated AutoX local script contains the webhook secret, so it must stay ignored and local.
 - Translation quality depends on the OpenRouter model. The model can be changed without code edits through `OPENROUTER_MODEL`.

@@ -23,7 +23,12 @@ Bubble notification
 
 Bubble's notification content is usually generic, such as `sent a new message` or `has new messages`, so the notification route is useful as a wake signal or health test. The actual message content currently comes from AutoX.js reading Bubble's accessibility nodes while the chatroom is visible on Android.
 
-See [docs/current-architecture.md](docs/current-architecture.md) for the conversation summary, decisions, retired approaches, and open risks.
+See [docs/current-architecture.md](docs/current-architecture.md) for the current architecture, decisions, retired approaches, and open risks.
+
+Session notes:
+
+- [AutoX parser debugging summary](docs/2026-05-07-autox-parser-debugging-summary.md)
+- [Backend dedup debugging summary](docs/2026-05-07-backend-dedup-debugging-summary.md)
 
 ## Active Endpoints
 
@@ -63,6 +68,19 @@ export DEDUP_PROCESSING_TTL_SECONDS="600"
 `WEBHOOK_SECRET` must match the `X-Webhook-Secret` header sent by Automate and AutoX.
 
 `DEDUP_DB_PATH` stores processed AutoX `message_id` values so repeated posts are not translated and sent again. On Render Free this SQLite file is useful only for runtime dedupe because the filesystem is ephemeral and can disappear across restarts or redeploys.
+
+## Backend Message Deduplication
+
+`/bubble-message` dedupes before translation and Telegram delivery:
+
+- New `message_id`: translate, send, then mark as sent.
+- Already sent `message_id`: return `{"ok": true, "translated": false, "duplicate": true}`.
+- Currently processing `message_id`: return HTTP `409`.
+- Translation or Telegram failure: release the claim so a later retry can process it.
+
+AutoX still dedupes locally to reduce duplicate requests, but the backend is the final send gate. If `message_id` is missing, the backend falls back to a hash of `artist`, `room`, `speaker`, and `text`.
+
+On Render Free, this protects against duplicates while the runtime filesystem survives. It is not durable across restarts or redeploys.
 
 ## Run The Backend Locally
 
@@ -149,6 +167,12 @@ curl https://YOUR-RENDER-SERVICE.onrender.com/health
 
 Render Free services spin down after about 15 minutes without inbound traffic. The first request after idle can take about a minute while the service wakes up, so set Automate and AutoX HTTP timeouts conservatively when possible.
 
+After deploying dedupe changes, resend the same `/bubble-message` payload twice. The second response should be:
+
+```json
+{"ok": true, "translated": false, "duplicate": true}
+```
+
 ## Automate Notification Workflow
 
 Use this only for generic notification forwarding or as a trigger that something changed in Bubble.
@@ -218,6 +242,8 @@ node scripts/autoX/build_bundle.mjs
 
 This writes `scripts/autoX/bubble_capture.local.js`. That generated file contains the webhook secret and is ignored by git.
 
+Implementation note: `scripts/autoX/bubble_capture.js` intentionally uses ES5-style `var` declarations. The tested AutoX runtime reused loop-local `const` values in a way that made every segment look like the first message.
+
 Run from VS Code:
 
 1. Open Bubble to the target chatroom on the phone.
@@ -256,6 +282,16 @@ time
 ```
 
 For reply segments, the backend receives one combined message with `Replying to:` and `Artist:` sections. The parser filters timestamps, date labels, UI chrome, room badges, `查看全部`, and likely English auto-translations.
+
+Example reply payload text:
+
+```text
+Replying to:
+quoted fan text
+
+Artist:
+artist reply
+```
 
 ## Test Commands
 
