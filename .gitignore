@@ -4,4 +4,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 data/*.jsonl
+*.sqlite3
+*.sqlite3-*
 scripts/autoX/bubble_capture.local.js

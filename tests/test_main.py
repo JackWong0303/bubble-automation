@@ -1,5 +1,6 @@
 import asyncio
 import json
+import tempfile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -179,6 +180,49 @@ def test_bubble_message_translates_and_sends_telegram(monkeypatch):
     assert "Translation:\n今天" in calls[1][1]
 
 
+def test_bubble_message_skips_duplicate_message_id(monkeypatch, tmp_path):
+    set_required_env(monkeypatch, tmp_path)
+    calls = []
+
+    async def fake_translate_text(text, settings):
+        calls.append(("translate", text))
+        return "今天"
+
+    async def fake_send_telegram_message(message, settings):
+        calls.append(("telegram", message))
+
+    monkeypatch.setattr(main, "translate_text", fake_translate_text)
+    monkeypatch.setattr(main, "send_telegram_message", fake_send_telegram_message)
+    client = TestClient(main.app)
+    payload = {
+        "source": "autox",
+        "artist": "haewon",
+        "room": "해오니",
+        "message_id": "abc123",
+        "text": "오늘",
+        "captured_at": 1778000000,
+    }
+
+    first_response = client.post(
+        "/bubble-message",
+        headers={"X-Webhook-Secret": "test-secret"},
+        json=payload,
+    )
+    second_response = client.post(
+        "/bubble-message",
+        headers={"X-Webhook-Secret": "test-secret"},
+        json=payload,
+    )
+
+    assert first_response.status_code == 200
+    assert first_response.json() == {"ok": True, "translated": True}
+    assert second_response.status_code == 200
+    assert second_response.json() == {"ok": True, "translated": False, "duplicate": True}
+    assert len(calls) == 2
+    assert calls[0] == ("translate", "오늘")
+    assert calls[1][0] == "telegram"
+
+
 def test_translate_text_calls_openrouter(monkeypatch):
     recorded = {}
 
@@ -329,7 +373,14 @@ def test_send_telegram_message_raises_for_telegram_error(monkeypatch):
     assert error.value.status_code == 502
 
 
-def set_required_env(monkeypatch):
+def set_required_env(monkeypatch, tmp_path=None):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "456")
     monkeypatch.setenv("WEBHOOK_SECRET", "test-secret")
+    if tmp_path is None:
+        tmp_dir = tempfile.TemporaryDirectory()
+        monkeypatch.setattr(main, "_TEST_DEDUP_TMP_DIR", tmp_dir, raising=False)
+        dedup_db_path = tmp_dir.name + "/dedup.sqlite3"
+    else:
+        dedup_db_path = str(tmp_path / "dedup.sqlite3")
+    monkeypatch.setenv("DEDUP_DB_PATH", dedup_db_path)

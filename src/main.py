@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
+import time
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -15,6 +18,8 @@ TELEGRAM_TIMEOUT_SECONDS = 10
 OPENROUTER_TIMEOUT_SECONDS = 30
 DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-chat"
 DEFAULT_TRANSLATION_TARGET_LANGUAGE = "Traditional Chinese"
+DEFAULT_DEDUP_DB_PATH = "bubble_dedup.sqlite3"
+DEFAULT_DEDUP_PROCESSING_TTL_SECONDS = 600
 
 app = FastAPI(title="Bubble Telegram Forwarder")
 
@@ -27,6 +32,8 @@ class Settings:
     openrouter_api_key: str | None = None
     openrouter_model: str = DEFAULT_OPENROUTER_MODEL
     translation_target_language: str = DEFAULT_TRANSLATION_TARGET_LANGUAGE
+    dedup_db_path: str = DEFAULT_DEDUP_DB_PATH
+    dedup_processing_ttl_seconds: int = DEFAULT_DEDUP_PROCESSING_TTL_SECONDS
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -46,6 +53,11 @@ class Settings:
             openrouter_model=os.environ.get("OPENROUTER_MODEL", DEFAULT_OPENROUTER_MODEL),
             translation_target_language=os.environ.get(
                 "TRANSLATION_TARGET_LANGUAGE", DEFAULT_TRANSLATION_TARGET_LANGUAGE
+            ),
+            dedup_db_path=os.environ.get("DEDUP_DB_PATH", DEFAULT_DEDUP_DB_PATH),
+            dedup_processing_ttl_seconds=parse_positive_int(
+                os.environ.get("DEDUP_PROCESSING_TTL_SECONDS"),
+                DEFAULT_DEDUP_PROCESSING_TTL_SECONDS,
             ),
         )
 
@@ -112,6 +124,20 @@ def stringify(value: Any) -> str:
     if isinstance(value, str):
         return value
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def parse_positive_int(value: str | None, default: int) -> int:
+    if value is None:
+        return default
+
+    try:
+        parsed = int(value)
+    except ValueError:
+        return default
+
+    if parsed <= 0:
+        return default
+    return parsed
 
 
 def truncate_message(message: str) -> str:
@@ -197,6 +223,104 @@ async def translate_text(text: str, settings: Settings) -> str:
     return translated_text
 
 
+def dedup_message_id(payload: dict[str, Any], text: str) -> str:
+    message_id = payload.get("message_id")
+    if isinstance(message_id, str) and message_id.strip():
+        return message_id.strip()
+
+    fallback_parts = [
+        stringify(payload.get("artist", "")),
+        stringify(payload.get("room", "")),
+        stringify(payload.get("speaker", "")),
+        text,
+    ]
+    return sha256("|".join(fallback_parts).encode("utf-8")).hexdigest()
+
+
+def claim_message_for_processing(message_id: str, settings: Settings) -> str:
+    now = time.time()
+    stale_before = now - settings.dedup_processing_ttl_seconds
+    initialize_dedup_db(settings.dedup_db_path)
+
+    with sqlite3.connect(settings.dedup_db_path) as connection:
+        cursor = connection.execute(
+            """
+            INSERT OR IGNORE INTO bubble_message_dedup
+                (message_id, status, created_at, updated_at)
+            VALUES (?, 'processing', ?, ?)
+            """,
+            (message_id, now, now),
+        )
+        if cursor.rowcount == 1:
+            return "claimed"
+
+        row = connection.execute(
+            "SELECT status, updated_at FROM bubble_message_dedup WHERE message_id = ?",
+            (message_id,),
+        ).fetchone()
+        if row is None:
+            return "claimed"
+
+        status, updated_at = row
+        if status == "processing" and updated_at < stale_before:
+            cursor = connection.execute(
+                """
+                UPDATE bubble_message_dedup
+                SET updated_at = ?
+                WHERE message_id = ? AND status = 'processing' AND updated_at < ?
+                """,
+                (now, message_id, stale_before),
+            )
+            if cursor.rowcount == 1:
+                return "claimed"
+            return "processing"
+
+        return status
+
+
+def mark_message_sent(message_id: str, settings: Settings) -> None:
+    now = time.time()
+    initialize_dedup_db(settings.dedup_db_path)
+
+    with sqlite3.connect(settings.dedup_db_path) as connection:
+        connection.execute(
+            """
+            UPDATE bubble_message_dedup
+            SET status = 'sent', updated_at = ?
+            WHERE message_id = ?
+            """,
+            (now, message_id),
+        )
+
+
+def release_message_claim(message_id: str, settings: Settings) -> None:
+    initialize_dedup_db(settings.dedup_db_path)
+
+    with sqlite3.connect(settings.dedup_db_path) as connection:
+        connection.execute(
+            "DELETE FROM bubble_message_dedup WHERE message_id = ? AND status = 'processing'",
+            (message_id,),
+        )
+
+
+def initialize_dedup_db(db_path: str) -> None:
+    directory = os.path.dirname(db_path)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS bubble_message_dedup (
+                message_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            )
+            """
+        )
+
+
 @app.get("/health")
 async def health() -> dict[str, bool]:
     return {"ok": True}
@@ -249,14 +373,28 @@ async def bubble_message(
     if not isinstance(text, str) or not text.strip():
         raise HTTPException(status_code=400, detail="text is required")
 
-    translated_text = await translate_text(text.strip(), settings)
-    await send_telegram_message(
-        format_translated_telegram_message(
-            artist=payload.get("artist"),
-            room=payload.get("room"),
-            original_text=text.strip(),
-            translated_text=translated_text,
-        ),
-        settings,
-    )
+    text = text.strip()
+    message_id = dedup_message_id(payload, text)
+    dedup_status = claim_message_for_processing(message_id, settings)
+    if dedup_status == "sent":
+        return {"ok": True, "translated": False, "duplicate": True}
+    if dedup_status == "processing":
+        raise HTTPException(status_code=409, detail="Message is already being processed")
+
+    try:
+        translated_text = await translate_text(text, settings)
+        await send_telegram_message(
+            format_translated_telegram_message(
+                artist=payload.get("artist"),
+                room=payload.get("room"),
+                original_text=text,
+                translated_text=translated_text,
+            ),
+            settings,
+        )
+    except Exception:
+        release_message_claim(message_id, settings)
+        raise
+
+    mark_message_sent(message_id, settings)
     return {"ok": True, "translated": True}

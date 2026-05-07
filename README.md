@@ -12,9 +12,11 @@ export WEBHOOK_SECRET="choose-a-long-random-secret"
 export OPENROUTER_API_KEY="sk-or-..."
 export OPENROUTER_MODEL="deepseek/deepseek-chat"
 export TRANSLATION_TARGET_LANGUAGE="Traditional Chinese"
+export DEDUP_DB_PATH="bubble_dedup.sqlite3"
 ```
 
 `WEBHOOK_SECRET` must match the `X-Webhook-Secret` header sent by Automate.
+`DEDUP_DB_PATH` is optional; it stores processed AutoX `message_id` values so repeated posts are not translated and sent again.
 
 ## Run Locally
 
