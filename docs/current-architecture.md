@@ -28,7 +28,17 @@ The secondary flow does not provide reliable message text for Bubble. Keep it as
 
 ### FastAPI Backend
 
-File: `src/main.py`
+Entry point: `src/main.py`
+
+Backend package layout:
+
+- `src/main.py`: creates the FastAPI app and includes routers.
+- `src/api/routes.py`: owns active HTTP routes and webhook authentication checks.
+- `src/core/config.py`: loads environment-backed settings.
+- `src/services/messages.py`: parses webhook payloads and formats Telegram messages.
+- `src/services/openrouter.py`: calls OpenRouter for translation.
+- `src/services/telegram.py`: sends messages through `python-telegram-bot`.
+- `src/services/dedup.py`: stores message processing state in SQLite.
 
 Active endpoints:
 
@@ -43,7 +53,7 @@ Authentication:
 
 Telegram delivery:
 
-- Uses Telegram Bot API `sendMessage`.
+- Uses `python-telegram-bot` as the Telegram Bot API wrapper.
 - Requires `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
 
 Translation:

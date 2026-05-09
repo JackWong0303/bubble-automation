@@ -3,13 +3,18 @@ import json
 import tempfile
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from telegram.error import TelegramError
 
 from src import main
+from src.api import routes
+from src.core.config import DEFAULT_OPENROUTER_MODEL, Settings
+from src.services import messages, openrouter, telegram
 
 
 def test_parse_json_payload():
-    payload = main.parse_payload(
+    payload = messages.parse_payload(
         json.dumps({"title": "Haewon", "text": "안녕하세요"}).encode("utf-8"),
         "application/json; charset=utf-8",
     )
@@ -18,7 +23,7 @@ def test_parse_json_payload():
 
 
 def test_parse_form_payload():
-    payload = main.parse_payload(
+    payload = messages.parse_payload(
         "title=Haewon&text=%EC%95%88%EB%85%95".encode("utf-8"),
         "application/x-www-form-urlencoded",
     )
@@ -27,7 +32,7 @@ def test_parse_form_payload():
 
 
 def test_parse_plain_text_payload():
-    payload = main.parse_payload("hello".encode("utf-8"), "text/plain")
+    payload = messages.parse_payload("hello".encode("utf-8"), "text/plain")
 
     assert payload == {"raw": "hello"}
 
@@ -70,7 +75,7 @@ def test_bubble_notification_forwards_to_telegram(monkeypatch):
     async def fake_send_telegram_message(message, settings):
         calls.append((message, settings))
 
-    monkeypatch.setattr(main, "send_telegram_message", fake_send_telegram_message)
+    monkeypatch.setattr(routes, "send_telegram_message", fake_send_telegram_message)
     client = TestClient(main.app)
 
     response = client.post(
@@ -96,7 +101,7 @@ def test_bubble_notification_forwards_to_telegram(monkeypatch):
 
 
 def test_format_translated_telegram_message_contains_original_and_translation():
-    message = main.format_translated_telegram_message(
+    message = messages.format_translated_telegram_message(
         artist="haewon",
         room="해오니",
         original_text="오늘",
@@ -154,8 +159,8 @@ def test_bubble_message_translates_and_sends_telegram(monkeypatch):
     async def fake_send_telegram_message(message, settings):
         calls.append(("telegram", message, settings.telegram_chat_id))
 
-    monkeypatch.setattr(main, "translate_text", fake_translate_text)
-    monkeypatch.setattr(main, "send_telegram_message", fake_send_telegram_message)
+    monkeypatch.setattr(routes, "translate_text", fake_translate_text)
+    monkeypatch.setattr(routes, "send_telegram_message", fake_send_telegram_message)
     client = TestClient(main.app)
 
     response = client.post(
@@ -173,7 +178,7 @@ def test_bubble_message_translates_and_sends_telegram(monkeypatch):
 
     assert response.status_code == 200
     assert response.json() == {"ok": True, "translated": True}
-    assert calls[0] == ("translate", "오늘", main.DEFAULT_OPENROUTER_MODEL)
+    assert calls[0] == ("translate", "오늘", DEFAULT_OPENROUTER_MODEL)
     assert calls[1][0] == "telegram"
     assert "[해오니]" in calls[1][1]
     assert "Original:\n오늘" in calls[1][1]
@@ -191,8 +196,8 @@ def test_bubble_message_skips_duplicate_message_id(monkeypatch, tmp_path):
     async def fake_send_telegram_message(message, settings):
         calls.append(("telegram", message))
 
-    monkeypatch.setattr(main, "translate_text", fake_translate_text)
-    monkeypatch.setattr(main, "send_telegram_message", fake_send_telegram_message)
+    monkeypatch.setattr(routes, "translate_text", fake_translate_text)
+    monkeypatch.setattr(routes, "send_telegram_message", fake_send_telegram_message)
     client = TestClient(main.app)
     payload = {
         "source": "autox",
@@ -248,8 +253,8 @@ def test_translate_text_calls_openrouter(monkeypatch):
             recorded["headers"] = headers
             return FakeResponse()
 
-    monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
-    settings = main.Settings(
+    monkeypatch.setattr(openrouter.httpx, "AsyncClient", FakeAsyncClient)
+    settings = Settings(
         telegram_bot_token="123:ABC",
         telegram_chat_id="456",
         webhook_secret="test-secret",
@@ -258,7 +263,7 @@ def test_translate_text_calls_openrouter(monkeypatch):
         translation_target_language="Traditional Chinese",
     )
 
-    translation = asyncio.run(main.translate_text("오늘", settings))
+    translation = asyncio.run(openrouter.translate_text("오늘", settings))
 
     assert translation == "今天"
     assert recorded["url"] == "https://openrouter.ai/api/v1/chat/completions"
@@ -288,32 +293,26 @@ def test_translate_text_raises_for_openrouter_error(monkeypatch):
         async def post(self, url, json, headers):
             return FakeResponse()
 
-    monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
-    settings = main.Settings(
+    monkeypatch.setattr(openrouter.httpx, "AsyncClient", FakeAsyncClient)
+    settings = Settings(
         telegram_bot_token="123:ABC",
         telegram_chat_id="456",
         webhook_secret="test-secret",
         openrouter_api_key="or-key",
     )
 
-    with pytest.raises(main.HTTPException) as error:
-        asyncio.run(main.translate_text("오늘", settings))
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(openrouter.translate_text("오늘", settings))
 
     assert error.value.status_code == 502
 
 
-def test_send_telegram_message_uses_bot_token_and_chat_id(monkeypatch):
+def test_send_telegram_message_uses_python_telegram_bot(monkeypatch):
     recorded = {}
 
-    class FakeResponse:
-        status_code = 200
-
-        def json(self):
-            return {"ok": True}
-
-    class FakeAsyncClient:
-        def __init__(self, timeout):
-            recorded["timeout"] = timeout
+    class FakeBot:
+        def __init__(self, token):
+            recorded["token"] = token
 
         async def __aenter__(self):
             return self
@@ -321,34 +320,29 @@ def test_send_telegram_message_uses_bot_token_and_chat_id(monkeypatch):
         async def __aexit__(self, exc_type, exc, traceback):
             return None
 
-        async def post(self, url, json):
-            recorded["url"] = url
-            recorded["json"] = json
-            return FakeResponse()
+        async def send_message(self, **kwargs):
+            recorded.update(kwargs)
 
-    monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
-    settings = main.Settings(
+    monkeypatch.setattr(telegram, "Bot", FakeBot)
+    settings = Settings(
         telegram_bot_token="123:ABC",
         telegram_chat_id="456",
         webhook_secret="test-secret",
     )
 
-    asyncio.run(main.send_telegram_message("hello", settings))
+    asyncio.run(telegram.send_telegram_message("hello", settings))
 
-    assert recorded["url"] == "https://api.telegram.org/bot123:ABC/sendMessage"
-    assert recorded["json"]["chat_id"] == "456"
-    assert recorded["json"]["text"] == "hello"
+    assert recorded["token"] == "123:ABC"
+    assert recorded["chat_id"] == "456"
+    assert recorded["text"] == "hello"
+    assert recorded["disable_web_page_preview"] is True
+    assert recorded["read_timeout"] == telegram.TELEGRAM_TIMEOUT_SECONDS
+    assert recorded["write_timeout"] == telegram.TELEGRAM_TIMEOUT_SECONDS
 
 
 def test_send_telegram_message_raises_for_telegram_error(monkeypatch):
-    class FakeResponse:
-        status_code = 500
-
-        def json(self):
-            return {"ok": False}
-
-    class FakeAsyncClient:
-        def __init__(self, timeout):
+    class FakeBot:
+        def __init__(self, token):
             pass
 
         async def __aenter__(self):
@@ -357,18 +351,18 @@ def test_send_telegram_message_raises_for_telegram_error(monkeypatch):
         async def __aexit__(self, exc_type, exc, traceback):
             return None
 
-        async def post(self, url, json):
-            return FakeResponse()
+        async def send_message(self, **kwargs):
+            raise TelegramError("telegram failed")
 
-    monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
-    settings = main.Settings(
+    monkeypatch.setattr(telegram, "Bot", FakeBot)
+    settings = Settings(
         telegram_bot_token="123:ABC",
         telegram_chat_id="456",
         webhook_secret="test-secret",
     )
 
-    with pytest.raises(main.HTTPException) as error:
-        asyncio.run(main.send_telegram_message("hello", settings))
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(telegram.send_telegram_message("hello", settings))
 
     assert error.value.status_code == 502
 

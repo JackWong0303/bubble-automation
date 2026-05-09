@@ -40,6 +40,20 @@ Session notes:
 
 `/bubble-screenshot` and backend OCR are intentionally not active. OCR was removed because the screenshot route still required navigating into the correct chatroom, while AutoX could already read the real Korean text nodes.
 
+## Backend Code Layout
+
+`src.main:app` remains the ASGI entrypoint for Uvicorn and Render. The backend behavior is split by responsibility:
+
+```text
+src/main.py              FastAPI app creation and router registration
+src/api/routes.py        HTTP routes and webhook authentication
+src/core/config.py       environment-backed settings
+src/services/messages.py payload parsing and Telegram message formatting
+src/services/openrouter.py OpenRouter translation client
+src/services/telegram.py python-telegram-bot delivery wrapper
+src/services/dedup.py    SQLite message deduplication
+```
+
 ## Backend Environment Variables
 
 Required for the FastAPI service:
