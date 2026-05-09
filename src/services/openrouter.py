@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import json
-
-import httpx
 from fastapi import HTTPException
+from openrouter import OpenRouter
 
 from ..core.config import Settings
 
@@ -15,43 +13,34 @@ async def translate_text(text: str, settings: Settings) -> str:
     if not settings.openrouter_api_key:
         raise HTTPException(status_code=500, detail="OPENROUTER_API_KEY is not configured")
 
-    payload = {
-        "model": settings.openrouter_model,
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "Translate Korean Bubble messages into natural "
-                    f"{settings.translation_target_language}. Preserve tone, slang, cuteness, "
-                    "jokes, and line breaks. Output the translation only."
-                ),
-            },
-            {"role": "user", "content": text},
-        ],
-        "temperature": 0.2,
-    }
-    headers = {
-        "Authorization": f"Bearer {settings.openrouter_api_key}",
-        "Content-Type": "application/json",
-    }
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "Translate Korean Bubble messages into natural "
+                f"{settings.translation_target_language}. Preserve tone, slang, cuteness, "
+                "jokes, and line breaks. Output the translation only."
+            ),
+        },
+        {"role": "user", "content": text},
+    ]
 
     try:
-        async with httpx.AsyncClient(timeout=OPENROUTER_TIMEOUT_SECONDS) as client:
-            response = await client.post(
-                "https://openrouter.ai/api/v1/chat/completions",
-                json=payload,
-                headers=headers,
+        async with OpenRouter(
+            api_key=settings.openrouter_api_key,
+            timeout_ms=OPENROUTER_TIMEOUT_SECONDS * 1000,
+        ) as client:
+            response = await client.chat.send_async(
+                model=settings.openrouter_model,
+                messages=messages,
+                temperature=0.2,
             )
-    except httpx.RequestError as error:
+    except Exception as error:
         raise HTTPException(status_code=502, detail="OpenRouter request failed") from error
 
-    if response.status_code >= 400:
-        raise HTTPException(status_code=502, detail="OpenRouter rejected the translation request")
-
     try:
-        data = response.json()
-        translated_text = data["choices"][0]["message"]["content"].strip()
-    except (KeyError, IndexError, TypeError, json.JSONDecodeError) as error:
+        translated_text = response.choices[0].message.content.strip()
+    except (AttributeError, IndexError, TypeError) as error:
         raise HTTPException(status_code=502, detail="OpenRouter returned an invalid response") from error
 
     if not translated_text:

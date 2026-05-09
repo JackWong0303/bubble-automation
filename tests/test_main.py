@@ -231,15 +231,25 @@ def test_bubble_message_skips_duplicate_message_id(monkeypatch, tmp_path):
 def test_translate_text_calls_openrouter(monkeypatch):
     recorded = {}
 
+    class FakeMessage:
+        content = "今天"
+
+    class FakeChoice:
+        message = FakeMessage()
+
     class FakeResponse:
-        status_code = 200
+        choices = [FakeChoice()]
 
-        def json(self):
-            return {"choices": [{"message": {"content": "今天"}}]}
+    class FakeChat:
+        async def send_async(self, **kwargs):
+            recorded["send_kwargs"] = kwargs
+            return FakeResponse()
 
-    class FakeAsyncClient:
-        def __init__(self, timeout):
-            recorded["timeout"] = timeout
+    class FakeOpenRouter:
+        def __init__(self, api_key, timeout_ms):
+            recorded["api_key"] = api_key
+            recorded["timeout_ms"] = timeout_ms
+            self.chat = FakeChat()
 
         async def __aenter__(self):
             return self
@@ -247,13 +257,7 @@ def test_translate_text_calls_openrouter(monkeypatch):
         async def __aexit__(self, exc_type, exc, traceback):
             return None
 
-        async def post(self, url, json, headers):
-            recorded["url"] = url
-            recorded["json"] = json
-            recorded["headers"] = headers
-            return FakeResponse()
-
-    monkeypatch.setattr(openrouter.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(openrouter, "OpenRouter", FakeOpenRouter)
     settings = Settings(
         telegram_bot_token="123:ABC",
         telegram_chat_id="456",
@@ -266,34 +270,30 @@ def test_translate_text_calls_openrouter(monkeypatch):
     translation = asyncio.run(openrouter.translate_text("오늘", settings))
 
     assert translation == "今天"
-    assert recorded["url"] == "https://openrouter.ai/api/v1/chat/completions"
-    assert recorded["headers"]["Authorization"] == "Bearer or-key"
-    assert recorded["json"]["model"] == "deepseek/deepseek-chat"
-    assert recorded["json"]["messages"][1] == {"role": "user", "content": "오늘"}
-    assert "Traditional Chinese" in recorded["json"]["messages"][0]["content"]
+    assert recorded["api_key"] == "or-key"
+    assert recorded["timeout_ms"] == openrouter.OPENROUTER_TIMEOUT_SECONDS * 1000
+    assert recorded["send_kwargs"]["model"] == "deepseek/deepseek-chat"
+    assert recorded["send_kwargs"]["messages"][1] == {"role": "user", "content": "오늘"}
+    assert "Traditional Chinese" in recorded["send_kwargs"]["messages"][0]["content"]
+    assert recorded["send_kwargs"]["temperature"] == 0.2
 
 
-def test_translate_text_raises_for_openrouter_error(monkeypatch):
-    class FakeResponse:
-        status_code = 500
+def test_translate_text_raises_for_openrouter_sdk_error(monkeypatch):
+    class FakeChat:
+        async def send_async(self, **kwargs):
+            raise RuntimeError("boom")
 
-        def json(self):
-            return {}
-
-    class FakeAsyncClient:
-        def __init__(self, timeout):
-            pass
+    class FakeOpenRouter:
+        def __init__(self, api_key, timeout_ms):
+            self.chat = FakeChat()
 
         async def __aenter__(self):
             return self
 
         async def __aexit__(self, exc_type, exc, traceback):
-            return None
+            pass
 
-        async def post(self, url, json, headers):
-            return FakeResponse()
-
-    monkeypatch.setattr(openrouter.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(openrouter, "OpenRouter", FakeOpenRouter)
     settings = Settings(
         telegram_bot_token="123:ABC",
         telegram_chat_id="456",
