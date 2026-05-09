@@ -313,11 +313,3 @@ Syntax checks:
 node --check scripts/autoX/bubble_capture.js
 node --check scripts/autoX/build_bundle.mjs
 ```
-
-## Retired Approaches
-
-- Private Bubble API reverse engineering: tried first, but Bubble protections made this unreliable.
-- Notification-only capture: Bubble notifications were grouped and generic.
-- Backend OCR route: removed because the phone still had to navigate into the correct chatroom, and AutoX already reads real text nodes.
-- Full custom Android accessibility app: still possible, but AutoX.js is faster for this prototype.
-- Cloud-hosted Android emulator: possible with redroid, Waydroid, Anbox, or Genymotion-style setups, but likely fragile for Bubble login, Play Integrity, and anti-emulator checks. A cheap physical Android phone kept awake is the pragmatic capture device for now.

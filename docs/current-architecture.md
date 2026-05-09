@@ -2,22 +2,6 @@
 
 Last updated: 2026-05-07
 
-## Conversation Summary
-
-The original goal was an automatic Bubble translation pipeline for Korean idol messages, delivered in a language that is easier to read than Bubble's built-in translations.
-
-We first considered reverse engineering the JYP Bubble private API with traffic capture and endpoint discovery. That path did not work reliably because Bubble appears to defend the app/API surface with protections that make normal proxying and endpoint capture difficult. A physical iPhone or Android phone can help with observation, but it does not remove the core problem: private API access may require bypassing pinning, app integrity checks, or account/session defenses.
-
-We then explored Android notification capture with Automate, Tasker-like workflows, and notification listener behavior. Automate could trigger on notifications, but Bubble's notifications were grouped and generic, usually only saying `sent a new message` or `has new messages`. That made notification capture useful as a wake signal, but not as the source of message content.
-
-The project then moved to a Render-hosted FastAPI backend. The first backend forwarded notification payloads to Telegram. It was later extended with `/bubble-message`, which accepts text extracted from Android, translates it with OpenRouter, and sends both the original text and translation to Telegram.
-
-We also considered a backend OCR route with `/bubble-screenshot` and EasyOCR. That route was removed because the phone still needed to open the correct Bubble chatroom before taking a useful screenshot. Once AutoX.js proved it could read Korean Bubble UI nodes directly, OCR became unnecessary for the current prototype.
-
-The current capture method is AutoX.js/OpenAutojs running on an Android device. A test script showed Bubble exposes visible Korean chat text through accessibility nodes. The production script parses visible text into `speaker -> message -> time` segments, handles `ARTIST的回复` reply blocks, filters UI chrome and likely existing translations, dedupes locally, and posts messages to the Render backend.
-
-We later found that client-side dedupe was not enough. AutoX generated and stored `message_id` values locally, but the backend accepted duplicate `/bubble-message` posts without checking that ID. Server-side SQLite dedupe was added so repeated message IDs are skipped before OpenRouter translation and Telegram delivery.
-
 ## Current Data Flow
 
 ```text
@@ -127,38 +111,6 @@ Capture behavior:
 - Calls `stopOtherEngines()` on startup so old AutoX runs are stopped.
 - Stores local sent-message hashes in AutoX storage key `bubble_translation_capture`.
 - Uses ES5-compatible `var` declarations because the tested AutoX runtime handled loop-local `const` / `let` unreliably.
-
-## Retired Or Deferred Approaches
-
-### Private Bubble API Polling
-
-Status: retired for now.
-
-Reason: endpoint discovery and reliable authenticated polling were blocked by Bubble app/API protections. This path also carries higher account risk because it depends on unsupported private APIs.
-
-### Notification-Only Capture
-
-Status: kept only as a generic alert path.
-
-Reason: Bubble grouped notifications did not expose the actual message body.
-
-### Backend OCR
-
-Status: removed.
-
-Reason: OCR on Render can work technically, but screenshots still require the phone to navigate to the correct chatroom. OCR also adds heavier dependencies, slower cold starts, and more privacy risk. AutoX accessibility capture is cleaner for the current device.
-
-### Custom Android Accessibility Service
-
-Status: deferred.
-
-Reason: a native Android app could provide a more controlled capture service than AutoX, but it requires Android Studio or a Gradle Android project and more implementation time. AutoX.js is enough for the prototype.
-
-### Cloud Android Device
-
-Status: possible but not recommended for v1.
-
-Reason: cloud Android stacks such as redroid, Waydroid, Anbox, or hosted emulator providers may run AutoX-like automation, but Bubble login and message access can break on emulator detection, missing Google Play services, Play Integrity checks, or app compatibility. This also moves the Bubble session to a third-party host. A cheap physical Android device kept awake and charging is the most reliable capture device for now.
 
 ## Current Operational Checklist
 
