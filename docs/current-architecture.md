@@ -87,8 +87,8 @@ File: `render.yaml`
 The Render Blueprint creates one Python web service on the Free plan. Render runs:
 
 ```bash
-pip install -r requirements.txt
-uvicorn src.main:app --host 0.0.0.0 --port $PORT
+uv sync --locked --no-dev
+uv run --no-sync uvicorn src.main:app --host 0.0.0.0 --port $PORT
 ```
 
 Operational notes:

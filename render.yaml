@@ -3,10 +3,12 @@ services:
     name: bubble-telegram-forwarder
     runtime: python
     plan: free
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn src.main:app --host 0.0.0.0 --port $PORT
+    buildCommand: uv sync --locked --no-dev
+    startCommand: uv run --no-sync uvicorn src.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
+      - key: UV_VERSION
+        value: 0.11.12
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: TELEGRAM_CHAT_ID

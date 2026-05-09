@@ -87,13 +87,13 @@ On Render Free, this protects against duplicates while the runtime filesystem su
 Install dependencies:
 
 ```bash
-pip install -r requirements.txt
+uv sync
 ```
 
 Run the API:
 
 ```bash
-uvicorn src.main:app --reload
+uv run uvicorn src.main:app --reload
 ```
 
 Health check:
@@ -137,13 +137,13 @@ This repo includes `render.yaml` for a single Render Free Python web service.
 3. Let Render use the included build command:
 
 ```bash
-pip install -r requirements.txt
+uv sync --locked --no-dev
 ```
 
 4. Let Render use the included start command:
 
 ```bash
-uvicorn src.main:app --host 0.0.0.0 --port $PORT
+uv run --no-sync uvicorn src.main:app --host 0.0.0.0 --port $PORT
 ```
 
 5. Set these Render environment variables:
@@ -157,7 +157,7 @@ OPENROUTER_MODEL
 TRANSLATION_TARGET_LANGUAGE
 ```
 
-`render.yaml` currently sets `OPENROUTER_MODEL` to `qwen/qwen3.5-flash-02-23` and `TRANSLATION_TARGET_LANGUAGE` to `Traditional Chinese`. You can override either in the Render dashboard.
+`render.yaml` currently pins `UV_VERSION` to the lockfile generator version, sets `OPENROUTER_MODEL` to `qwen/qwen3.5-flash-02-23`, and sets `TRANSLATION_TARGET_LANGUAGE` to `Traditional Chinese`. You can override the model or target language in the Render dashboard.
 
 Test after deployment:
 
@@ -298,7 +298,7 @@ artist reply
 Python API tests:
 
 ```bash
-python3 -m pytest tests -v
+uv run pytest tests -v
 ```
 
 AutoX parser tests:
