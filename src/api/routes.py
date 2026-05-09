@@ -66,7 +66,10 @@ async def bubble_message(
 
     text = text.strip()
     message_id = dedup_message_id(payload, text)
-    dedup_status = claim_message_for_processing(message_id, settings)
+    try:
+        dedup_status = claim_message_for_processing(message_id, settings)
+    except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error)) from error
     if dedup_status == "sent":
         return {"ok": True, "translated": False, "duplicate": True}
     if dedup_status == "processing":

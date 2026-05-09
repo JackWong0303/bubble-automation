@@ -10,7 +10,7 @@ That meant any repeated POST to `/bubble-message` could still reach OpenRouter a
 
 Deduplication belongs on the backend as the final send gate. Client-side dedupe is still useful for reducing requests, but it cannot be trusted as the only protection against duplicate Telegram sends.
 
-The backend now stores message processing state in SQLite using `DEDUP_DB_PATH`.
+The backend now stores message processing state in Redis-compatible storage through `KEY_VALUE_URL` or `REDIS_URL`.
 
 ## Current Behavior
 
@@ -26,15 +26,15 @@ If AutoX omits `message_id`, the backend falls back to a hash of `artist`, `room
 
 ## Operational Notes
 
-`DEDUP_DB_PATH` defaults to `bubble_dedup.sqlite3`. Local SQLite files are ignored by git.
+`KEY_VALUE_URL` should point to the Render Key Value internal connection string in deployment. `DEDUP_SENT_TTL_SECONDS` controls how long sent message IDs are retained, and `DEDUP_PROCESSING_TTL_SECONDS` controls the in-progress lock TTL.
 
-On Render Free, the SQLite dedupe file is runtime state only. It protects against duplicates while the instance filesystem survives, but it is not durable across restarts, redeploys, or instance replacement.
+On Render Free, Key Value dedupe state is in-memory only. It protects against short-window duplicates while the Key Value instance is running, but it is not durable across KV restarts.
 
 If duplicate messages still appear after this fix, check whether:
 
 - The deployed Render service includes the dedupe commit.
 - The duplicate payloads have the same `message_id`.
-- Render restarted between duplicate sends.
+- Render restarted the Key Value instance between duplicate sends.
 - AutoX is extracting slightly different text for what looks like the same Bubble message.
 - More than one backend deployment is active and receiving posts.
 

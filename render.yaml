@@ -21,3 +21,17 @@ services:
         value: qwen/qwen3.5-flash-02-23
       - key: TRANSLATION_TARGET_LANGUAGE
         value: Traditional Chinese
+      - key: KEY_VALUE_URL
+        fromService:
+          type: keyvalue
+          name: bubble-dedup-kv
+          property: connectionString
+      - key: DEDUP_SENT_TTL_SECONDS
+        value: 86400
+      - key: DEDUP_PROCESSING_TTL_SECONDS
+        value: 600
+  - type: keyvalue
+    name: bubble-dedup-kv
+    plan: free
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: []

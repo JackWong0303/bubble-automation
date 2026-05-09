@@ -1,7 +1,5 @@
 import asyncio
 import json
-import tempfile
-
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -10,7 +8,7 @@ from telegram.error import TelegramError
 from src import main
 from src.api import routes
 from src.core.config import DEFAULT_OPENROUTER_MODEL, Settings
-from src.services import messages, openrouter, telegram
+from src.services import dedup, messages, openrouter, telegram
 
 
 def test_parse_json_payload():
@@ -150,6 +148,7 @@ def test_bubble_message_rejects_empty_text(monkeypatch):
 
 def test_bubble_message_translates_and_sends_telegram(monkeypatch):
     set_required_env(monkeypatch)
+    monkeypatch.setattr(dedup.redis.Redis, "from_url", lambda url, **kwargs: FakeRedis())
     calls = []
 
     async def fake_translate_text(text, settings):
@@ -187,6 +186,8 @@ def test_bubble_message_translates_and_sends_telegram(monkeypatch):
 
 def test_bubble_message_skips_duplicate_message_id(monkeypatch, tmp_path):
     set_required_env(monkeypatch, tmp_path)
+    fake_redis = FakeRedis()
+    monkeypatch.setattr(dedup.redis.Redis, "from_url", lambda url, **kwargs: fake_redis)
     calls = []
 
     async def fake_translate_text(text, settings):
@@ -226,6 +227,70 @@ def test_bubble_message_skips_duplicate_message_id(monkeypatch, tmp_path):
     assert len(calls) == 2
     assert calls[0] == ("translate", "오늘")
     assert calls[1][0] == "telegram"
+
+
+def test_settings_reads_render_key_value_url(monkeypatch):
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("KEY_VALUE_URL", "redis://render-kv:6379")
+    monkeypatch.setenv("DEDUP_SENT_TTL_SECONDS", "3600")
+
+    settings = Settings.from_env()
+
+    assert settings.dedup_redis_url == "redis://render-kv:6379"
+    assert settings.dedup_sent_ttl_seconds == 3600
+
+
+def test_redis_dedup_claims_marks_sent_and_skips_duplicate(monkeypatch):
+    fake_redis = FakeRedis()
+    monkeypatch.setattr(dedup.redis.Redis, "from_url", lambda url, **kwargs: fake_redis)
+    settings = Settings(
+        telegram_bot_token="123:ABC",
+        telegram_chat_id="456",
+        webhook_secret="test-secret",
+        dedup_redis_url="redis://render-kv:6379",
+        dedup_processing_ttl_seconds=10,
+        dedup_sent_ttl_seconds=60,
+    )
+
+    assert dedup.claim_message_for_processing("abc123", settings) == "claimed"
+    dedup.release_message_claim("abc123", settings)
+
+    assert dedup.claim_message_for_processing("abc123", settings) == "claimed"
+    assert fake_redis.ttl_by_key["bubble:dedup:processing:abc123"] == 10
+    assert dedup.claim_message_for_processing("abc123", settings) == "processing"
+
+    dedup.mark_message_sent("abc123", settings)
+
+    assert fake_redis.ttl_by_key["bubble:dedup:sent:abc123"] == 60
+    assert "bubble:dedup:processing:abc123" not in fake_redis.values
+    assert dedup.claim_message_for_processing("abc123", settings) == "sent"
+
+
+def test_redis_dedup_releases_processing_claim(monkeypatch):
+    fake_redis = FakeRedis()
+    monkeypatch.setattr(dedup.redis.Redis, "from_url", lambda url, **kwargs: fake_redis)
+    settings = Settings(
+        telegram_bot_token="123:ABC",
+        telegram_chat_id="456",
+        webhook_secret="test-secret",
+        dedup_redis_url="redis://render-kv:6379",
+    )
+
+    assert dedup.claim_message_for_processing("abc123", settings) == "claimed"
+
+
+def test_bubble_message_requires_redis_url(monkeypatch):
+    set_required_env(monkeypatch, redis_url=False)
+    client = TestClient(main.app)
+
+    response = client.post(
+        "/bubble-message",
+        headers={"X-Webhook-Secret": "test-secret"},
+        json={"message_id": "abc123", "text": "오늘"},
+    )
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "KEY_VALUE_URL or REDIS_URL is required for dedup"}
 
 
 def test_translate_text_calls_openrouter(monkeypatch):
@@ -367,14 +432,38 @@ def test_send_telegram_message_raises_for_telegram_error(monkeypatch):
     assert error.value.status_code == 502
 
 
-def set_required_env(monkeypatch, tmp_path=None):
+def set_required_env(monkeypatch, tmp_path=None, redis_url=True):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "456")
     monkeypatch.setenv("WEBHOOK_SECRET", "test-secret")
-    if tmp_path is None:
-        tmp_dir = tempfile.TemporaryDirectory()
-        monkeypatch.setattr(main, "_TEST_DEDUP_TMP_DIR", tmp_dir, raising=False)
-        dedup_db_path = tmp_dir.name + "/dedup.sqlite3"
+    if redis_url:
+        monkeypatch.setenv("KEY_VALUE_URL", "redis://render-kv:6379")
     else:
-        dedup_db_path = str(tmp_path / "dedup.sqlite3")
-    monkeypatch.setenv("DEDUP_DB_PATH", dedup_db_path)
+        monkeypatch.delenv("KEY_VALUE_URL", raising=False)
+        monkeypatch.delenv("REDIS_URL", raising=False)
+
+
+class FakeRedis:
+    def __init__(self):
+        self.values = {}
+        self.ttl_by_key = {}
+
+    def exists(self, key):
+        return int(key in self.values)
+
+    def set(self, key, value, nx=False, ex=None):
+        if nx and key in self.values:
+            return False
+
+        self.values[key] = value
+        self.ttl_by_key[key] = ex
+        return True
+
+    def delete(self, *keys):
+        deleted = 0
+        for key in keys:
+            if key in self.values:
+                deleted += 1
+                del self.values[key]
+            self.ttl_by_key.pop(key, None)
+        return deleted

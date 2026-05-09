@@ -51,7 +51,7 @@ src/core/config.py       environment-backed settings
 src/services/messages.py payload parsing and Telegram message formatting
 src/services/openrouter.py OpenRouter translation client
 src/services/telegram.py python-telegram-bot delivery wrapper
-src/services/dedup.py    SQLite message deduplication
+src/services/dedup.py    Redis/Render KV message deduplication
 ```
 
 ## Backend Environment Variables
@@ -64,10 +64,11 @@ export TELEGRAM_CHAT_ID="123456789"
 export WEBHOOK_SECRET="choose-a-long-random-secret"
 ```
 
-Required for `/bubble-message` translation:
+Required for `/bubble-message` translation and dedupe:
 
 ```bash
 export OPENROUTER_API_KEY="sk-or-..."
+export KEY_VALUE_URL="redis://..."
 ```
 
 Optional:
@@ -75,13 +76,14 @@ Optional:
 ```bash
 export OPENROUTER_MODEL="deepseek/deepseek-chat"
 export TRANSLATION_TARGET_LANGUAGE="Traditional Chinese"
-export DEDUP_DB_PATH="bubble_dedup.sqlite3"
+export REDIS_URL="redis://..."
 export DEDUP_PROCESSING_TTL_SECONDS="600"
+export DEDUP_SENT_TTL_SECONDS="86400"
 ```
 
 `WEBHOOK_SECRET` must match the `X-Webhook-Secret` header sent by Automate and AutoX.
 
-`DEDUP_DB_PATH` stores processed AutoX `message_id` values so repeated posts are not translated and sent again. On Render Free this SQLite file is useful only for runtime dedupe because the filesystem is ephemeral and can disappear across restarts or redeploys.
+`KEY_VALUE_URL` points to a Redis-compatible datastore and is required for `/bubble-message` dedupe. On Render, set it to the Key Value service's internal connection string. `REDIS_URL` is accepted as an alternate variable name for local or non-Render deployments.
 
 ## Backend Message Deduplication
 
@@ -94,7 +96,7 @@ export DEDUP_PROCESSING_TTL_SECONDS="600"
 
 AutoX still dedupes locally to reduce duplicate requests, but the backend is the final send gate. If `message_id` is missing, the backend falls back to a hash of `artist`, `room`, `speaker`, and `text`.
 
-On Render Free, this protects against duplicates while the runtime filesystem survives. It is not durable across restarts or redeploys.
+On Render, the Blueprint provisions a Free Key Value instance named `bubble-dedup-kv` and injects its private `connectionString` into the web service as `KEY_VALUE_URL`. Free Key Value instances are in-memory only, so dedupe state is intentionally short-lived and can be lost if Render restarts the KV instance.
 
 ## Run The Backend Locally
 
@@ -144,7 +146,7 @@ Telegram should receive a message with `Original:` and `Translation:` sections.
 
 ## Deploy To Render
 
-This repo includes `render.yaml` for a single Render Free Python web service.
+This repo includes `render.yaml` for a Render Free Python web service plus a Free Render Key Value instance for dedupe.
 
 1. Push this repo to GitHub, GitLab, or Bitbucket.
 2. In Render, create a new Blueprint from the repo.
@@ -171,7 +173,14 @@ OPENROUTER_MODEL
 TRANSLATION_TARGET_LANGUAGE
 ```
 
-`render.yaml` currently pins `UV_VERSION` to the lockfile generator version, sets `OPENROUTER_MODEL` to `qwen/qwen3.5-flash-02-23`, and sets `TRANSLATION_TARGET_LANGUAGE` to `Traditional Chinese`. You can override the model or target language in the Render dashboard.
+`render.yaml` currently pins `UV_VERSION` to the lockfile generator version, sets `OPENROUTER_MODEL` to `qwen/qwen3.5-flash-02-23`, sets `TRANSLATION_TARGET_LANGUAGE` to `Traditional Chinese`, creates `bubble-dedup-kv`, and injects its private `connectionString` into the web service as `KEY_VALUE_URL`. You can override the model or target language in the Render dashboard.
+
+If you create the Key Value instance manually instead of through the Blueprint:
+
+1. In Render, create a new `Key Value` service in the same workspace and region as the web service.
+2. Open the Key Value service, choose `Connect`, and copy the internal URL.
+3. In the web service environment variables, set `KEY_VALUE_URL` to that internal URL.
+4. Redeploy the web service.
 
 Test after deployment:
 

@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-chat"
 DEFAULT_TRANSLATION_TARGET_LANGUAGE = "Traditional Chinese"
-DEFAULT_DEDUP_DB_PATH = "bubble_dedup.sqlite3"
 DEFAULT_DEDUP_PROCESSING_TTL_SECONDS = 600
+DEFAULT_DEDUP_SENT_TTL_SECONDS = 86400
 
 
 @dataclass(frozen=True)
@@ -18,8 +18,9 @@ class Settings:
     openrouter_api_key: str | None = None
     openrouter_model: str = DEFAULT_OPENROUTER_MODEL
     translation_target_language: str = DEFAULT_TRANSLATION_TARGET_LANGUAGE
-    dedup_db_path: str = DEFAULT_DEDUP_DB_PATH
+    dedup_redis_url: str | None = None
     dedup_processing_ttl_seconds: int = DEFAULT_DEDUP_PROCESSING_TTL_SECONDS
+    dedup_sent_ttl_seconds: int = DEFAULT_DEDUP_SENT_TTL_SECONDS
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -40,10 +41,14 @@ class Settings:
             translation_target_language=os.environ.get(
                 "TRANSLATION_TARGET_LANGUAGE", DEFAULT_TRANSLATION_TARGET_LANGUAGE
             ),
-            dedup_db_path=os.environ.get("DEDUP_DB_PATH", DEFAULT_DEDUP_DB_PATH),
+            dedup_redis_url=os.environ.get("KEY_VALUE_URL") or os.environ.get("REDIS_URL"),
             dedup_processing_ttl_seconds=parse_positive_int(
                 os.environ.get("DEDUP_PROCESSING_TTL_SECONDS"),
                 DEFAULT_DEDUP_PROCESSING_TTL_SECONDS,
+            ),
+            dedup_sent_ttl_seconds=parse_positive_int(
+                os.environ.get("DEDUP_SENT_TTL_SECONDS"),
+                DEFAULT_DEDUP_SENT_TTL_SECONDS,
             ),
         )
 

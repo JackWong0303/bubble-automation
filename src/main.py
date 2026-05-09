@@ -4,8 +4,8 @@ from fastapi import FastAPI
 
 from .api.routes import router
 from .core.config import (
-    DEFAULT_DEDUP_DB_PATH,
     DEFAULT_DEDUP_PROCESSING_TTL_SECONDS,
+    DEFAULT_DEDUP_SENT_TTL_SECONDS,
     DEFAULT_OPENROUTER_MODEL,
     DEFAULT_TRANSLATION_TARGET_LANGUAGE,
     Settings,
@@ -13,7 +13,6 @@ from .core.config import (
 )
 from .services.dedup import (
     claim_message_for_processing,
-    initialize_dedup_db,
     mark_message_sent,
     release_message_claim,
 )
