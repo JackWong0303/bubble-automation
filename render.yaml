@@ -19,6 +19,8 @@ services:
         sync: false
       - key: OPENROUTER_MODEL
         value: qwen/qwen3.5-flash-02-23
+      - key: OPENROUTER_REASONING_EFFORT
+        value: none
       - key: TRANSLATION_TARGET_LANGUAGE
         value: Traditional Chinese
       - key: KEY_VALUE_URL

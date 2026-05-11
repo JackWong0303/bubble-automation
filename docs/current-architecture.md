@@ -60,8 +60,8 @@ Translation:
 
 - `/bubble-message` calls OpenRouter.
 - Requires `OPENROUTER_API_KEY`.
-- Defaults to `deepseek/deepseek-chat` in code unless `OPENROUTER_MODEL` overrides it.
-- `render.yaml` currently overrides the model to `qwen/qwen3.5-flash-02-23`.
+- Defaults to `qwen/qwen3.5-flash-02-23` in code unless `OPENROUTER_MODEL` overrides it.
+- `OPENROUTER_REASONING_EFFORT` defaults to `none` to avoid Qwen reasoning-token cost spikes.
 - Target language defaults to `Traditional Chinese`.
 
 Deduplication:

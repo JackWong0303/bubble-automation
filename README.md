@@ -74,7 +74,8 @@ export KEY_VALUE_URL="redis://..."
 Optional:
 
 ```bash
-export OPENROUTER_MODEL="deepseek/deepseek-chat"
+export OPENROUTER_MODEL="qwen/qwen3.5-flash-02-23"
+export OPENROUTER_REASONING_EFFORT="none"
 export TRANSLATION_TARGET_LANGUAGE="Traditional Chinese"
 export REDIS_URL="redis://..."
 export DEDUP_PROCESSING_TTL_SECONDS="600"
@@ -173,7 +174,7 @@ OPENROUTER_MODEL
 TRANSLATION_TARGET_LANGUAGE
 ```
 
-`render.yaml` currently pins `UV_VERSION` to the lockfile generator version, sets `OPENROUTER_MODEL` to `qwen/qwen3.5-flash-02-23`, sets `TRANSLATION_TARGET_LANGUAGE` to `Traditional Chinese`, creates `bubble-dedup-kv`, and injects its private `connectionString` into the web service as `KEY_VALUE_URL`. You can override the model or target language in the Render dashboard.
+`render.yaml` currently pins `UV_VERSION` to the lockfile generator version, sets `OPENROUTER_MODEL` to `qwen/qwen3.5-flash-02-23`, sets `OPENROUTER_REASONING_EFFORT` to `none`, sets `TRANSLATION_TARGET_LANGUAGE` to `Traditional Chinese`, creates `bubble-dedup-kv`, and injects its private `connectionString` into the web service as `KEY_VALUE_URL`. You can override the model, reasoning effort, or target language in the Render dashboard.
 
 If you create the Key Value instance manually instead of through the Blueprint:
 

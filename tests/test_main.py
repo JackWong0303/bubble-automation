@@ -233,11 +233,22 @@ def test_settings_reads_render_key_value_url(monkeypatch):
     set_required_env(monkeypatch)
     monkeypatch.setenv("KEY_VALUE_URL", "redis://render-kv:6379")
     monkeypatch.setenv("DEDUP_SENT_TTL_SECONDS", "3600")
+    monkeypatch.setenv("OPENROUTER_REASONING_EFFORT", "minimal")
 
     settings = Settings.from_env()
 
     assert settings.dedup_redis_url == "redis://render-kv:6379"
     assert settings.dedup_sent_ttl_seconds == 3600
+    assert settings.openrouter_reasoning_effort == "minimal"
+
+
+def test_settings_defaults_invalid_reasoning_effort_to_none(monkeypatch):
+    set_required_env(monkeypatch)
+    monkeypatch.setenv("OPENROUTER_REASONING_EFFORT", "verbose")
+
+    settings = Settings.from_env()
+
+    assert settings.openrouter_reasoning_effort == "none"
 
 
 def test_redis_dedup_claims_marks_sent_and_skips_duplicate(monkeypatch):
@@ -338,9 +349,56 @@ def test_translate_text_calls_openrouter(monkeypatch):
     assert recorded["api_key"] == "or-key"
     assert recorded["timeout_ms"] == openrouter.OPENROUTER_TIMEOUT_SECONDS * 1000
     assert recorded["send_kwargs"]["model"] == "deepseek/deepseek-chat"
-    assert recorded["send_kwargs"]["messages"][1] == {"role": "user", "content": "오늘"}
+    assert recorded["send_kwargs"]["messages"][1]["role"] == "user"
+    assert "Context notes" in recorded["send_kwargs"]["messages"][1]["content"]
+    assert "오늘" in recorded["send_kwargs"]["messages"][1]["content"]
     assert "Traditional Chinese" in recorded["send_kwargs"]["messages"][0]["content"]
+    assert "Taiwanese and Hong Kong K-pop fans" in recorded["send_kwargs"]["messages"][0]["content"]
+    assert "Output translation only" in recorded["send_kwargs"]["messages"][0]["content"]
     assert recorded["send_kwargs"]["temperature"] == 0.2
+    assert recorded["send_kwargs"]["reasoning"] == {"effort": "none"}
+    assert openrouter.TRANSLATION_PROMPT.version == "context-aware-v1"
+
+
+def test_translate_text_uses_configured_reasoning_effort(monkeypatch):
+    recorded = {}
+
+    class FakeMessage:
+        content = "今天"
+
+    class FakeChoice:
+        message = FakeMessage()
+
+    class FakeResponse:
+        choices = [FakeChoice()]
+
+    class FakeChat:
+        async def send_async(self, **kwargs):
+            recorded["send_kwargs"] = kwargs
+            return FakeResponse()
+
+    class FakeOpenRouter:
+        def __init__(self, api_key, timeout_ms):
+            self.chat = FakeChat()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return None
+
+    monkeypatch.setattr(openrouter, "OpenRouter", FakeOpenRouter)
+    settings = Settings(
+        telegram_bot_token="123:ABC",
+        telegram_chat_id="456",
+        webhook_secret="test-secret",
+        openrouter_api_key="or-key",
+        openrouter_reasoning_effort="minimal",
+    )
+
+    asyncio.run(openrouter.translate_text("오늘", settings))
+
+    assert recorded["send_kwargs"]["reasoning"] == {"effort": "minimal"}
 
 
 def test_translate_text_raises_for_openrouter_sdk_error(monkeypatch):
