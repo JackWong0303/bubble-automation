@@ -44,8 +44,8 @@ def test_health_returns_ok():
     assert response.json() == {"ok": True}
 
 
-def test_bubble_notification_rejects_missing_secret(monkeypatch):
-    set_required_env(monkeypatch)
+def test_bubble_notification_rejects_missing_secret(set_required_env):
+    set_required_env()
     client = TestClient(main.app)
 
     response = client.post("/bubble-notification", json={"text": "hello"})
@@ -53,8 +53,8 @@ def test_bubble_notification_rejects_missing_secret(monkeypatch):
     assert response.status_code == 401
 
 
-def test_bubble_notification_rejects_wrong_secret(monkeypatch):
-    set_required_env(monkeypatch)
+def test_bubble_notification_rejects_wrong_secret(set_required_env):
+    set_required_env()
     client = TestClient(main.app)
 
     response = client.post(
@@ -66,8 +66,8 @@ def test_bubble_notification_rejects_wrong_secret(monkeypatch):
     assert response.status_code == 401
 
 
-def test_bubble_notification_forwards_to_telegram(monkeypatch):
-    set_required_env(monkeypatch)
+def test_bubble_notification_forwards_to_telegram(monkeypatch, set_required_env):
+    set_required_env()
     calls = []
 
     async def fake_send_telegram_message(message, settings):
@@ -111,8 +111,8 @@ def test_format_translated_telegram_message_contains_original_and_translation():
     assert "Translation:\n今天" in message
 
 
-def test_bubble_message_rejects_missing_secret(monkeypatch):
-    set_required_env(monkeypatch)
+def test_bubble_message_rejects_missing_secret(set_required_env):
+    set_required_env()
     client = TestClient(main.app)
 
     response = client.post("/bubble-message", json={"text": "오늘"})
@@ -120,8 +120,8 @@ def test_bubble_message_rejects_missing_secret(monkeypatch):
     assert response.status_code == 401
 
 
-def test_bubble_message_rejects_wrong_secret(monkeypatch):
-    set_required_env(monkeypatch)
+def test_bubble_message_rejects_wrong_secret(set_required_env):
+    set_required_env()
     client = TestClient(main.app)
 
     response = client.post(
@@ -133,8 +133,8 @@ def test_bubble_message_rejects_wrong_secret(monkeypatch):
     assert response.status_code == 401
 
 
-def test_bubble_message_rejects_empty_text(monkeypatch):
-    set_required_env(monkeypatch)
+def test_bubble_message_rejects_empty_text(set_required_env):
+    set_required_env()
     client = TestClient(main.app)
 
     response = client.post(
@@ -146,20 +146,17 @@ def test_bubble_message_rejects_empty_text(monkeypatch):
     assert response.status_code == 400
 
 
-def test_bubble_message_translates_and_sends_telegram(monkeypatch):
-    set_required_env(monkeypatch)
-    monkeypatch.setattr(dedup.redis.Redis, "from_url", lambda url, **kwargs: FakeRedis())
+def test_bubble_message_translates_and_sends_telegram(
+    monkeypatch, set_required_env, fake_translation_orchestrator_factory
+):
+    set_required_env()
     calls = []
 
-    async def fake_translate_text(text, settings):
-        calls.append(("translate", text, settings.openrouter_model))
-        return "今天"
-
-    async def fake_send_telegram_message(message, settings):
-        calls.append(("telegram", message, settings.telegram_chat_id))
-
-    monkeypatch.setattr(routes, "translate_text", fake_translate_text)
-    monkeypatch.setattr(routes, "send_telegram_message", fake_send_telegram_message)
+    monkeypatch.setattr(
+        routes,
+        "build_translation_orchestrator",
+        lambda settings: fake_translation_orchestrator_factory("translated", calls),
+    )
     client = TestClient(main.app)
 
     response = client.post(
@@ -177,28 +174,27 @@ def test_bubble_message_translates_and_sends_telegram(monkeypatch):
 
     assert response.status_code == 200
     assert response.json() == {"ok": True, "translated": True}
-    assert calls[0] == ("translate", "오늘", DEFAULT_OPENROUTER_MODEL)
-    assert calls[1][0] == "telegram"
-    assert "[해오니]" in calls[1][1]
-    assert "Original:\n오늘" in calls[1][1]
-    assert "Translation:\n今天" in calls[1][1]
+    assert len(calls) == 1
+    request = calls[0]
+    assert request.message_id == "abc123"
+    assert request.text == "오늘"
+    assert request.artist == "haewon"
+    assert request.room == "해오니"
+    assert request.target_language == "Traditional Chinese"
+    assert request.source_payload["source"] == "autox"
 
 
-def test_bubble_message_skips_duplicate_message_id(monkeypatch, tmp_path):
-    set_required_env(monkeypatch, tmp_path)
-    fake_redis = FakeRedis()
-    monkeypatch.setattr(dedup.redis.Redis, "from_url", lambda url, **kwargs: fake_redis)
+def test_bubble_message_skips_duplicate_message_id(
+    monkeypatch, set_required_env, fake_translation_orchestrator_factory
+):
+    set_required_env()
     calls = []
 
-    async def fake_translate_text(text, settings):
-        calls.append(("translate", text))
-        return "今天"
-
-    async def fake_send_telegram_message(message, settings):
-        calls.append(("telegram", message))
-
-    monkeypatch.setattr(routes, "translate_text", fake_translate_text)
-    monkeypatch.setattr(routes, "send_telegram_message", fake_send_telegram_message)
+    monkeypatch.setattr(
+        routes,
+        "build_translation_orchestrator",
+        lambda settings: fake_translation_orchestrator_factory("duplicate", calls),
+    )
     client = TestClient(main.app)
     payload = {
         "source": "autox",
@@ -209,28 +205,42 @@ def test_bubble_message_skips_duplicate_message_id(monkeypatch, tmp_path):
         "captured_at": 1778000000,
     }
 
-    first_response = client.post(
-        "/bubble-message",
-        headers={"X-Webhook-Secret": "test-secret"},
-        json=payload,
-    )
-    second_response = client.post(
+    response = client.post(
         "/bubble-message",
         headers={"X-Webhook-Secret": "test-secret"},
         json=payload,
     )
 
-    assert first_response.status_code == 200
-    assert first_response.json() == {"ok": True, "translated": True}
-    assert second_response.status_code == 200
-    assert second_response.json() == {"ok": True, "translated": False, "duplicate": True}
-    assert len(calls) == 2
-    assert calls[0] == ("translate", "오늘")
-    assert calls[1][0] == "telegram"
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "translated": False, "duplicate": True}
+    assert len(calls) == 1
 
 
-def test_settings_reads_render_key_value_url(monkeypatch):
-    set_required_env(monkeypatch)
+def test_bubble_message_returns_409_for_processing_message(
+    monkeypatch, set_required_env, fake_translation_orchestrator_factory
+):
+    set_required_env()
+    calls = []
+    monkeypatch.setattr(
+        routes,
+        "build_translation_orchestrator",
+        lambda settings: fake_translation_orchestrator_factory("processing", calls),
+    )
+    client = TestClient(main.app)
+
+    response = client.post(
+        "/bubble-message",
+        headers={"X-Webhook-Secret": "test-secret"},
+        json={"message_id": "abc123", "text": "오늘"},
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Message is already being processed"}
+    assert len(calls) == 1
+
+
+def test_settings_reads_render_key_value_url(monkeypatch, set_required_env):
+    set_required_env()
     monkeypatch.setenv("KEY_VALUE_URL", "redis://render-kv:6379")
     monkeypatch.setenv("DEDUP_SENT_TTL_SECONDS", "3600")
     monkeypatch.setenv("OPENROUTER_REASONING_EFFORT", "minimal")
@@ -242,8 +252,8 @@ def test_settings_reads_render_key_value_url(monkeypatch):
     assert settings.openrouter_reasoning_effort == "minimal"
 
 
-def test_settings_defaults_invalid_reasoning_effort_to_none(monkeypatch):
-    set_required_env(monkeypatch)
+def test_settings_defaults_invalid_reasoning_effort_to_none(monkeypatch, set_required_env):
+    set_required_env()
     monkeypatch.setenv("OPENROUTER_REASONING_EFFORT", "verbose")
 
     settings = Settings.from_env()
@@ -251,9 +261,8 @@ def test_settings_defaults_invalid_reasoning_effort_to_none(monkeypatch):
     assert settings.openrouter_reasoning_effort == "none"
 
 
-def test_redis_dedup_claims_marks_sent_and_skips_duplicate(monkeypatch):
-    fake_redis = FakeRedis()
-    monkeypatch.setattr(dedup.redis.Redis, "from_url", lambda url, **kwargs: fake_redis)
+def test_redis_dedup_claims_marks_sent_and_skips_duplicate(fake_redis_client):
+    fake_redis = fake_redis_client
     settings = Settings(
         telegram_bot_token="123:ABC",
         telegram_chat_id="456",
@@ -277,9 +286,7 @@ def test_redis_dedup_claims_marks_sent_and_skips_duplicate(monkeypatch):
     assert dedup.claim_message_for_processing("abc123", settings) == "sent"
 
 
-def test_redis_dedup_releases_processing_claim(monkeypatch):
-    fake_redis = FakeRedis()
-    monkeypatch.setattr(dedup.redis.Redis, "from_url", lambda url, **kwargs: fake_redis)
+def test_redis_dedup_releases_processing_claim(fake_redis_client):
     settings = Settings(
         telegram_bot_token="123:ABC",
         telegram_chat_id="456",
@@ -290,8 +297,8 @@ def test_redis_dedup_releases_processing_claim(monkeypatch):
     assert dedup.claim_message_for_processing("abc123", settings) == "claimed"
 
 
-def test_bubble_message_requires_redis_url(monkeypatch):
-    set_required_env(monkeypatch, redis_url=False)
+def test_bubble_message_requires_redis_url(set_required_env):
+    set_required_env(redis_url=False)
     client = TestClient(main.app)
 
     response = client.post(
@@ -304,36 +311,8 @@ def test_bubble_message_requires_redis_url(monkeypatch):
     assert response.json() == {"detail": "KEY_VALUE_URL or REDIS_URL is required for dedup"}
 
 
-def test_translate_text_calls_openrouter(monkeypatch):
-    recorded = {}
-
-    class FakeMessage:
-        content = "今天"
-
-    class FakeChoice:
-        message = FakeMessage()
-
-    class FakeResponse:
-        choices = [FakeChoice()]
-
-    class FakeChat:
-        async def send_async(self, **kwargs):
-            recorded["send_kwargs"] = kwargs
-            return FakeResponse()
-
-    class FakeOpenRouter:
-        def __init__(self, api_key, timeout_ms):
-            recorded["api_key"] = api_key
-            recorded["timeout_ms"] = timeout_ms
-            self.chat = FakeChat()
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, traceback):
-            return None
-
-    monkeypatch.setattr(openrouter, "OpenRouter", FakeOpenRouter)
+def test_translate_text_calls_openrouter(patch_openrouter_success):
+    recorded = patch_openrouter_success()
     settings = Settings(
         telegram_bot_token="123:ABC",
         telegram_chat_id="456",
@@ -360,34 +339,8 @@ def test_translate_text_calls_openrouter(monkeypatch):
     assert openrouter.TRANSLATION_PROMPT.version == "context-aware-v1"
 
 
-def test_translate_text_uses_configured_reasoning_effort(monkeypatch):
-    recorded = {}
-
-    class FakeMessage:
-        content = "今天"
-
-    class FakeChoice:
-        message = FakeMessage()
-
-    class FakeResponse:
-        choices = [FakeChoice()]
-
-    class FakeChat:
-        async def send_async(self, **kwargs):
-            recorded["send_kwargs"] = kwargs
-            return FakeResponse()
-
-    class FakeOpenRouter:
-        def __init__(self, api_key, timeout_ms):
-            self.chat = FakeChat()
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, traceback):
-            return None
-
-    monkeypatch.setattr(openrouter, "OpenRouter", FakeOpenRouter)
+def test_translate_text_uses_configured_reasoning_effort(patch_openrouter_success):
+    recorded = patch_openrouter_success()
     settings = Settings(
         telegram_bot_token="123:ABC",
         telegram_chat_id="456",
@@ -401,22 +354,8 @@ def test_translate_text_uses_configured_reasoning_effort(monkeypatch):
     assert recorded["send_kwargs"]["reasoning"] == {"effort": "minimal"}
 
 
-def test_translate_text_raises_for_openrouter_sdk_error(monkeypatch):
-    class FakeChat:
-        async def send_async(self, **kwargs):
-            raise RuntimeError("boom")
-
-    class FakeOpenRouter:
-        def __init__(self, api_key, timeout_ms):
-            self.chat = FakeChat()
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, traceback):
-            pass
-
-    monkeypatch.setattr(openrouter, "OpenRouter", FakeOpenRouter)
+def test_translate_text_raises_for_openrouter_sdk_error(patch_openrouter_error):
+    patch_openrouter_error(RuntimeError("boom"))
     settings = Settings(
         telegram_bot_token="123:ABC",
         telegram_chat_id="456",
@@ -430,23 +369,8 @@ def test_translate_text_raises_for_openrouter_sdk_error(monkeypatch):
     assert error.value.status_code == 502
 
 
-def test_send_telegram_message_uses_python_telegram_bot(monkeypatch):
-    recorded = {}
-
-    class FakeBot:
-        def __init__(self, token):
-            recorded["token"] = token
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, traceback):
-            return None
-
-        async def send_message(self, **kwargs):
-            recorded.update(kwargs)
-
-    monkeypatch.setattr(telegram, "Bot", FakeBot)
+def test_send_telegram_message_uses_python_telegram_bot(patch_telegram_success):
+    recorded = patch_telegram_success
     settings = Settings(
         telegram_bot_token="123:ABC",
         telegram_chat_id="456",
@@ -463,21 +387,8 @@ def test_send_telegram_message_uses_python_telegram_bot(monkeypatch):
     assert recorded["write_timeout"] == telegram.TELEGRAM_TIMEOUT_SECONDS
 
 
-def test_send_telegram_message_raises_for_telegram_error(monkeypatch):
-    class FakeBot:
-        def __init__(self, token):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, traceback):
-            return None
-
-        async def send_message(self, **kwargs):
-            raise TelegramError("telegram failed")
-
-    monkeypatch.setattr(telegram, "Bot", FakeBot)
+def test_send_telegram_message_raises_for_telegram_error(patch_telegram_error):
+    patch_telegram_error(TelegramError("telegram failed"))
     settings = Settings(
         telegram_bot_token="123:ABC",
         telegram_chat_id="456",
@@ -488,40 +399,3 @@ def test_send_telegram_message_raises_for_telegram_error(monkeypatch):
         asyncio.run(telegram.send_telegram_message("hello", settings))
 
     assert error.value.status_code == 502
-
-
-def set_required_env(monkeypatch, tmp_path=None, redis_url=True):
-    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
-    monkeypatch.setenv("TELEGRAM_CHAT_ID", "456")
-    monkeypatch.setenv("WEBHOOK_SECRET", "test-secret")
-    if redis_url:
-        monkeypatch.setenv("KEY_VALUE_URL", "redis://render-kv:6379")
-    else:
-        monkeypatch.delenv("KEY_VALUE_URL", raising=False)
-        monkeypatch.delenv("REDIS_URL", raising=False)
-
-
-class FakeRedis:
-    def __init__(self):
-        self.values = {}
-        self.ttl_by_key = {}
-
-    def exists(self, key):
-        return int(key in self.values)
-
-    def set(self, key, value, nx=False, ex=None):
-        if nx and key in self.values:
-            return False
-
-        self.values[key] = value
-        self.ttl_by_key[key] = ex
-        return True
-
-    def delete(self, *keys):
-        deleted = 0
-        for key in keys:
-            if key in self.values:
-                deleted += 1
-                del self.values[key]
-            self.ttl_by_key.pop(key, None)
-        return deleted

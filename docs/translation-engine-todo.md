@@ -14,13 +14,13 @@ Principle: build a small deterministic Python application harness first. Keep th
 
 ## Phase 2: V1 Application Harness
 
-- [ ] Add typed translation models, likely `TranslationRequest`, `RouteDecision`, `TranslationResult`, and `DuplicateTranslation`.
-- [ ] Add a `TranslationOrchestrator` that owns the current live flow: dedupe claim, context-free route decision, OpenRouter translation, Telegram formatting/send, claim release on failure, and mark-sent on success.
-- [ ] Keep `/bubble-message` response shapes unchanged: translated success, duplicate skip, and HTTP 409 for currently processing messages.
-- [ ] Refactor FastAPI routes so `/bubble-message` only verifies auth, parses JSON, builds a translation request, calls the orchestrator, and maps the result to the legacy response.
-- [ ] Keep the V1 harness custom Python only; do not add LangGraph, LangChain, PydanticAI, database storage, glossary retrieval, or eval framework dependencies yet.
-- [ ] Add orchestrator tests with fake dependencies for success, duplicate, processing, failure-release, route metadata, and route-level HTTP compatibility.
-- [ ] Keep existing OpenRouter prompt tests passing after the refactor.
+- [x] Add typed translation models, likely `TranslationRequest`, `RouteDecision`, `TranslationResult`, and `DuplicateTranslation`.
+- [x] Add a `TranslationOrchestrator` that owns the current live flow: dedupe claim, context-free route decision, OpenRouter translation, Telegram formatting/send, claim release on failure, and mark-sent on success.
+- [x] Keep `/bubble-message` response shapes unchanged: translated success, duplicate skip, and HTTP 409 for currently processing messages.
+- [x] Refactor FastAPI routes so `/bubble-message` only verifies auth, parses JSON, builds a translation request, calls the orchestrator, and maps the result to the legacy response.
+- [x] Keep the V1 harness custom Python only; do not add LangGraph, LangChain, PydanticAI, database storage, glossary retrieval, or eval framework dependencies yet.
+- [x] Add orchestrator tests with fake dependencies for success, duplicate, processing, failure-release, route metadata, and route-level HTTP compatibility.
+- [x] Keep existing OpenRouter prompt tests passing after the refactor.
 
 ## Phase 3: Durable Translation Logging
 
@@ -41,11 +41,17 @@ Principle: build a small deterministic Python application harness first. Keep th
 
 ## Phase 5: Routing And Fallback
 
-- [ ] Add hard-case detection for unknown terms, very short ambiguous text, heavy emoji, reply context, prior failures, and correction history.
-- [ ] Start with simple routing: Tier A by default, Tier B only after Tier A validation failure or explicit hard-case threshold.
-- [ ] Log routing reasons and selected model for every translation.
-- [ ] Add output validation for empty output, obviously malformed output, and likely wrong-language output.
-- [ ] Add tests for Tier A routing, Tier B fallback, validation failure, and fallback failure behavior.
+- [ ] Add optional Tier B config with `OPENROUTER_TIER_B_MODEL`; unset or blank keeps current single-model behavior.
+- [ ] Expand route metadata so `RouteDecision.tier` can record `"A"` or `"B"` and fallback reasons.
+- [ ] Add V1 conservative output validation for empty output, output identical to source text, and likely wrong-language output for Traditional Chinese.
+- [ ] Exempt emoji-only or symbol-only source messages from CJK target-language validation.
+- [ ] Start with validation-only fallback: Tier A by default, Tier B only after Tier A output validation failure.
+- [ ] Preserve `/bubble-message` public response shapes for translated, duplicate, and processing outcomes.
+- [ ] Add tests for Tier A success, Tier B fallback, missing Tier B config, Tier B validation failure, claim release, and route metadata.
+- [ ] Defer hard-case detection for unknown terms, very short ambiguous text, heavy emoji, reply context, prior failures, and correction history until durable logs and evals exist.
+- [ ] Log routing reasons and selected model for every translation after durable logging is available.
+- [ ] After V1 is stable, add V2 deterministic validation checks for script mix, extreme length ratio, boilerplate/refusal text, prompt leakage, lost URLs/@mentions/hashtags/emoji, and common Simplified-vs-Traditional issues.
+- [ ] Add a V3 small-model validator only for borderline cases where deterministic validation is uncertain; require strict JSON and do not let the validator rewrite translations.
 
 ## Phase 6: Correction Loop
 
@@ -67,7 +73,8 @@ Principle: build a small deterministic Python application harness first. Keep th
 
 - [ ] Evaluate `qwen/qwen3.5-flash-02-23`, `openai/gpt-4o-mini`, `anthropic/claude-3.5-haiku`, `google/gemini-2.5-flash`, and optionally `deepseek/deepseek-chat`.
 - [ ] Score adequacy, Traditional Chinese fluency, tone/style, fandom correctness, and ambiguity robustness.
-- [ ] Add optional LLM-as-judge scoring while keeping manual spot checks for slang, memes, and inside jokes.
+- [ ] Add optional offline LLM-as-judge scoring while keeping manual spot checks for slang, memes, and inside jokes.
+- [ ] Evaluate any proposed small-model live validator against logged borderline cases before enabling it in production.
 - [ ] Pick a Tier B fallback model based on quality lift per cost.
 - [ ] Add a command that runs the evaluation set against the current prompt/model/routing setup.
 - [ ] Compare new results against the previous accepted baseline.

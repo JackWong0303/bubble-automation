@@ -104,7 +104,8 @@ LLM calls:
 ### Avoiding unnecessary agent autonomy
 
 - Do **not** let the model decide arbitrarily whether to search the web, call tools, etc., on each live message—this adds latency and cost with little benefit for most Bubble chats.
-- Keep a single main LLM call per message in the live path; only trigger extra calls under explicit conditions (e.g., “hard case” + Tier B fallback fail).
+- Keep a single main LLM call per message in the live path; only trigger extra calls under explicit deterministic conditions.
+- For the first cascade, trigger Tier B only when Tier A output fails validation. Do not pre-route hard cases or use LLM-as-judge in the live path yet.
 
 ### When tool-calling / multi-step behavior is useful
 
@@ -373,6 +374,8 @@ This keeps dependencies light (pure Python + one fuzzy matching lib).
 
 ## 5. Routing and fallback design
 
+The first live cascade should be validation-only. See `docs/llm-cascade-live-fallback.md` for the implementation plan.
+
 ### Detecting hard cases
 
 Feature heuristics (pure code):
@@ -391,18 +394,41 @@ Feature heuristics (pure code):
 
 Collect these as flags and log them.
 
+Do not use these hard-case flags for initial live routing. Add them only after durable logs and evaluation results show that the flags correlate with bad Tier A translations.
+
 ### Routing Tier A vs Tier B
 
 - Tier A (“cheap”):
   - Default for everything.
+  - Configured by `OPENROUTER_MODEL`.
 - Tier B (“stronger”):
-  - Triggered when:
-    - Tier A fails validation after 1–2 tries.
-    - Hard-case flags exceed some threshold.
-    - Artist/room is configured as “high-touch”.
+  - Optional.
+  - Configured by `OPENROUTER_TIER_B_MODEL`.
+  - Unset or blank means no Tier B fallback.
+  - First trigger: Tier A fails deterministic output validation.
 - `RouteDecision.reasons`:
   - Example:
-    - `["emoji_density>0.8", "tier_a_empty_output", "user_corrected_previous"]`.
+    - `["tier_a_validation_failed:no_cjk", "tier_b_fallback"]`.
+
+Validation rules for the initial cascade:
+
+- Empty or whitespace-only output fails.
+- Output identical to source text after trimming fails.
+- For `Traditional Chinese`, output with no CJK characters fails.
+- Emoji-only or symbol-only source messages skip CJK validation.
+
+If Tier B also fails validation, release the dedupe claim and raise an error so a later retry can process the message.
+
+V2 validation should remain deterministic and heuristic:
+
+- Script mix: fail or flag mostly-Hangul output for Traditional Chinese.
+- Length ratio: fail extreme source/output ratios, with emoji-heavy exemptions.
+- Boilerplate/refusal detection: fail apology, refusal, or `as an AI` style output.
+- Prompt leakage: fail labels, JSON fragments, markdown fences, or prompt text.
+- Preservation checks: flag lost URLs, @mentions, hashtags, or emoji.
+- Traditional Chinese preference: flag common Simplified-only characters when a Traditional equivalent is expected.
+
+Only add a small validator model in V3, and only for borderline cases where deterministic signals disagree or are uncertain. The validator should return strict JSON with validity, reason, and severity, and it should never rewrite the translation.
 
 ### Logging routing reasons
 
@@ -416,7 +442,7 @@ Collect these as flags and log them.
 Early stage:
 
 - Start with:
-  - “Always Tier A” + fallback to Tier B only when Tier A fails validation.
+  - “Always Tier A” + optional fallback to Tier B only when Tier A fails validation.
 - Once you have logs and corrections, analyze:
   - Where Tier A struggled.
   - Which heuristics correlate with bad translations.

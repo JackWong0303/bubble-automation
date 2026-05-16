@@ -1,6 +1,6 @@
 # Bubble Automation Current Architecture
 
-Last updated: 2026-05-07
+Last updated: 2026-05-16
 
 ## Current Data Flow
 
@@ -35,6 +35,8 @@ Backend package layout:
 - `src/main.py`: creates the FastAPI app and includes routers.
 - `src/api/routes.py`: owns active HTTP routes and webhook authentication checks.
 - `src/core/config.py`: loads environment-backed settings.
+- `src/core/models.py`: defines typed translation request/result and route metadata models.
+- `src/core/orchestrator.py`: owns the `/bubble-message` translation harness flow.
 - `src/services/messages.py`: parses webhook payloads and formats Telegram messages.
 - `src/services/openrouter.py`: calls OpenRouter for translation.
 - `src/services/telegram.py`: sends messages through `python-telegram-bot`.
@@ -58,11 +60,21 @@ Telegram delivery:
 
 Translation:
 
-- `/bubble-message` calls OpenRouter.
+- `/bubble-message` verifies auth, parses JSON, builds a `TranslationRequest`, and calls `TranslationOrchestrator`.
+- The orchestrator claims dedupe, creates context-free Tier A route metadata, calls OpenRouter, formats/sends Telegram, releases claims on translation or delivery failure, and marks successful messages as sent.
 - Requires `OPENROUTER_API_KEY`.
 - Defaults to `qwen/qwen3.5-flash-02-23` in code unless `OPENROUTER_MODEL` overrides it.
 - `OPENROUTER_REASONING_EFFORT` defaults to `none` to avoid Qwen reasoning-token cost spikes.
 - Target language defaults to `Traditional Chinese`.
+- Prompt version and selected model are exposed internally on `RouteDecision` for future logging and evaluation work.
+
+Planned live cascade:
+
+- Design note: `docs/llm-cascade-live-fallback.md`.
+- Tier A will remain `OPENROUTER_MODEL`.
+- Tier B will be opt-in through `OPENROUTER_TIER_B_MODEL`; unset or blank means the current single-model behavior remains.
+- The first fallback trigger will be deterministic output validation only: empty output, output identical to source text, or likely wrong-language output for Traditional Chinese.
+- Hard-case pre-routing, LLM-as-judge scoring, and learned model routers are deferred until durable logs and evaluation datasets exist.
 
 Deduplication:
 
@@ -148,3 +160,4 @@ Capture behavior:
 - If duplicates recur, compare the posted `message_id` values first. Different IDs mean AutoX extracted different text or metadata; identical IDs mean the backend dedupe state was missing, reset, or not deployed.
 - The generated AutoX local script contains the webhook secret, so it must stay ignored and local.
 - Translation quality depends on the OpenRouter model. The model can be changed without code edits through `OPENROUTER_MODEL`.
+- Planned Tier B fallback should be enabled only after choosing an explicit `OPENROUTER_TIER_B_MODEL` and verifying the validation-only cascade path with tests.

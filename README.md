@@ -48,6 +48,8 @@ Session notes:
 src/main.py              FastAPI app creation and router registration
 src/api/routes.py        HTTP routes and webhook authentication
 src/core/config.py       environment-backed settings
+src/core/models.py       typed translation request/result and route metadata models
+src/core/orchestrator.py V1 translation harness for /bubble-message
 src/services/messages.py payload parsing and Telegram message formatting
 src/services/openrouter.py OpenRouter translation client
 src/services/telegram.py python-telegram-bot delivery wrapper
@@ -94,6 +96,8 @@ export DEDUP_SENT_TTL_SECONDS="86400"
 - Already sent `message_id`: return `{"ok": true, "translated": false, "duplicate": true}`.
 - Currently processing `message_id`: return HTTP `409`.
 - Translation or Telegram failure: release the claim so a later retry can process it.
+
+The `/bubble-message` route keeps the HTTP contract thin: it validates auth and JSON, builds a typed `TranslationRequest`, calls `TranslationOrchestrator`, and maps the result back to the legacy response shape. The orchestrator stores the current context-free Tier A route decision internally so later logging, routing, and evaluation phases can reuse the same harness.
 
 AutoX still dedupes locally to reduce duplicate requests, but the backend is the final send gate. If `message_id` is missing, the backend falls back to a hash of `artist`, `room`, `speaker`, and `text`.
 

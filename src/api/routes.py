@@ -6,18 +6,13 @@ from typing import Any
 from fastapi import APIRouter, Header, HTTPException, Request
 
 from ..core.config import Settings
-from ..services.dedup import (
-    claim_message_for_processing,
-    mark_message_sent,
-    release_message_claim,
-)
+from ..core.models import TranslationRequest
+from ..core.orchestrator import build_translation_orchestrator
 from ..services.messages import (
     dedup_message_id,
     format_telegram_message,
-    format_translated_telegram_message,
     parse_payload,
 )
-from ..services.openrouter import translate_text
 from ..services.telegram import send_telegram_message
 
 
@@ -66,31 +61,26 @@ async def bubble_message(
 
     text = text.strip()
     message_id = dedup_message_id(payload, text)
+
+    translation_request = TranslationRequest(
+        message_id=message_id,
+        text=text,
+        artist=payload.get("artist") if isinstance(payload.get("artist"), str) else None,
+        room=payload.get("room") if isinstance(payload.get("room"), str) else None,
+        speaker=payload.get("speaker") if isinstance(payload.get("speaker"), str) else None,
+        target_language=settings.translation_target_language,
+        source_payload=payload,
+    )
+
     try:
-        dedup_status = claim_message_for_processing(message_id, settings)
+        result = await build_translation_orchestrator(settings).translate(translation_request)
     except RuntimeError as error:
         raise HTTPException(status_code=500, detail=str(error)) from error
-    if dedup_status == "sent":
+
+    if result.status == "duplicate":
         return {"ok": True, "translated": False, "duplicate": True}
-    if dedup_status == "processing":
+    if result.status == "processing":
         raise HTTPException(status_code=409, detail="Message is already being processed")
-
-    try:
-        translated_text = await translate_text(text, settings)
-        await send_telegram_message(
-            format_translated_telegram_message(
-                artist=payload.get("artist"),
-                room=payload.get("room"),
-                original_text=text,
-                translated_text=translated_text,
-            ),
-            settings,
-        )
-    except Exception:
-        release_message_claim(message_id, settings)
-        raise
-
-    mark_message_sent(message_id, settings)
     return {"ok": True, "translated": True}
 
 
